@@ -15,7 +15,7 @@ def configure_compact_terrain(env_cfg):
         original,
         size=(
             (16.0, 16.0)
-            if getattr(env_cfg, "stage1_revision", 0) == 10
+            if getattr(env_cfg, "stage1_revision", 0) in (10, 101)
             else (12.0, 12.0)
             if getattr(env_cfg, "stage1_revision", 0) in (8, 9)
             else (4.0, 4.0)

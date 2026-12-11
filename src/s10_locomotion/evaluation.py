@@ -295,7 +295,7 @@ def summarize(cases, arrays, yaw_floor=0.10, support_metrics=False):
                     scores["xy_displacement_m"] = float(np.linalg.norm(positions[-1] - positions[0]))
                     scores["xy_path_m"] = float(np.linalg.norm(np.diff(positions, axis=0), axis=1).sum())
                     if mask.sum() >= 2:
-                        scores["yaw_rate_integral_rad"] = float(np.trapz(vel[:, 2], times[mask]))
+                        scores["yaw_rate_integral_rad"] = float(np.trapezoid(vel[:, 2], times[mask]))
                 if support_metrics:
                     supported = contact.all(axis=-1)
                     supported &= np.abs(arrays["angles"][mask, i]).max(axis=-1) <= 25.0
@@ -525,7 +525,9 @@ def main(argv=None):
                         }.items():
                             record(name, value)
                         if cfg.stage1_revision in (10, 101):
-                            from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import nominal_wheel_xy_tensor
+                            from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import (
+                                nominal_wheel_xy_tensor,
+                            )
                             nominal = nominal_wheel_xy_tensor(term, local)
                             record("geometry_xy_error", (local[..., :2] - nominal).abs())
                             record("stance_length", local[:, :2, 0].mean(1) - local[:, 2:, 0].mean(1))

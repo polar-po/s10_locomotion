@@ -3,9 +3,26 @@
 import argparse
 import csv
 import json
+import re
 from pathlib import Path
 
 import numpy as np
+
+
+def locomotion_mode(task):
+    """기존/Oracle 및 Teacher/Student Task의 이동 모드를 읽습니다."""
+    name = task
+    for suffix in ("-Oracle", "-Teacher", "-Student"):
+        name = name.removesuffix(suffix)
+    mode = name.rsplit("-", 1)[-1]
+    if mode not in ("Drive", "Walk"):
+        raise ValueError(f"주행과 보행 모드를 확인할 수 없는 Task입니다: {task}")
+    return mode
+
+
+def comparison_conditions(conditions):
+    # v10과 v10_1의 버전 표기만 맞춥니다. 뒤의 실제 평가 조건 차이는 계속 거부합니다.
+    return re.sub(r"^v(?:10|101|10_1) gate:", "v10 gate:", conditions)
 
 
 def load_pair(baseline, candidate):
@@ -18,10 +35,13 @@ def load_pair(baseline, candidate):
         metadata.append(meta)
         summaries.append(json.loads((directory / "summary.json").read_text()))
     for field in ("cases", "seed", "randomized", "dt", "conditions"):
-        if metadata[0][field] != metadata[1][field]:
+        values = [meta[field] for meta in metadata]
+        if field == "conditions":
+            values = [comparison_conditions(value) for value in values]
+        if values[0] != values[1]:
             raise ValueError(f"비교 조건이 다릅니다: {field}")
-    modes = [meta["task"].removesuffix("-Oracle").rsplit("-", 1)[-1] for meta in metadata]
-    if modes[0] not in ("Drive", "Walk") or modes[0] != modes[1]:
+    modes = [locomotion_mode(meta["task"]) for meta in metadata]
+    if modes[0] != modes[1]:
         raise ValueError("주행과 보행 평가는 서로 비교할 수 없습니다.")
     keys = [(row["angle"], row["name"], row["repeat"]) for row in summaries[0]]
     if keys != [(row["angle"], row["name"], row["repeat"]) for row in summaries[1]]:
@@ -105,7 +125,7 @@ def main(argv=None):
                 color=color,
                 label=f"{label}: {key}",
             )
-    yaw = 0.3 if metadata[0]["task"].removesuffix("-Oracle").endswith("Walk") else 0.4
+    yaw = 0.3 if locomotion_mode(metadata[0]["task"]) == "Walk" else 0.4
     axes[0, 0].axhline(0.3, color="red", ls=":")
     axes[0, 1].axhline(yaw, color="red", ls=":")
     axes[0, 1].axhline(-yaw, color="red", ls=":")

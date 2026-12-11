@@ -5,12 +5,12 @@ from isaaclab.utils import configclass
 from .curriculum import PostureDiagnosticVelocityCommand
 from .env_cfg_v10 import (
     ProgressiveVelocityCommandCfg,
-    S10Stage1DriveV10TeacherEnvCfg,
-    S10Stage1WalkV10TeacherEnvCfg,
-    S10Stage1DriveV10TeacherPPORunnerCfg,
-    S10Stage1WalkV10TeacherPPORunnerCfg,
     S10Stage1DriveV10StudentRunnerCfg,
+    S10Stage1DriveV10TeacherEnvCfg,
+    S10Stage1DriveV10TeacherPPORunnerCfg,
     S10Stage1WalkV10StudentRunnerCfg,
+    S10Stage1WalkV10TeacherEnvCfg,
+    S10Stage1WalkV10TeacherPPORunnerCfg,
 )
 from .rewards_v10_1 import support_geometry
 
@@ -82,7 +82,7 @@ class S10Stage1DriveV10_1TeacherPPORunnerCfg(S10Stage1DriveV10TeacherPPORunnerCf
     def __post_init__(self):
         super().__post_init__()
         self.algorithm.learning_rate = 1.0e-5
-        self.algorithm.schedule = "fixed"
+        self.algorithm.schedule = "adaptive"
 
 
 @configclass
@@ -94,7 +94,7 @@ class S10Stage1WalkV10_1TeacherPPORunnerCfg(S10Stage1WalkV10TeacherPPORunnerCfg)
     def __post_init__(self):
         super().__post_init__()
         self.algorithm.learning_rate = 2.25e-5
-        self.algorithm.schedule = "fixed"
+        self.algorithm.schedule = "adaptive"
 
 
 @configclass
