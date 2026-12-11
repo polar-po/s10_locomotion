@@ -34,14 +34,21 @@ V10_CONSOLE_METRICS = frozenset(
         "walking_pass",
     }
 )
+V11_CONSOLE_METRICS = V10_CONSOLE_METRICS | {
+    "posture_stop_geometry_x_error_m",
+    "posture_stop_stance_length_m",
+    "posture_stop_geometry_pass",
+    "posture_stop_posture_pass",
+    "posture_stop_wheel_pass",
+}
 
 
-def select_compact_console_metrics(message, previous_stages):
+def select_compact_console_metrics(message, previous_stages, metrics=V10_CONSOLE_METRICS):
     """v10: 보상은 전부, 커리큘럼은 변화한 행만 원래 형식으로 표시합니다."""
     lines = []
-    for line in select_console_metrics(message, metrics=V10_CONSOLE_METRICS).splitlines(keepends=True):
+    for line in select_console_metrics(message, metrics=metrics).splitlines(keepends=True):
         label, _, value = line.strip().partition(":")
-        if label.startswith("Metrics/") and label.rsplit("/", 1)[-1] not in V10_CONSOLE_METRICS:
+        if label.startswith("Metrics/") and label.rsplit("/", 1)[-1] not in metrics:
             continue
         if label.startswith("Curriculum/"):
             current = float(value)
@@ -111,13 +118,14 @@ def configure_training_console(logger, revision=9):
     if getattr(logger, "_s10_console_selected", False):
         return
     selected_print = _console_print
-    if revision in (10, 101):
+    if revision in (10, 101, 11):
         previous_stages = {}
         previous_episode_rows = []
+        metrics = V11_CONSOLE_METRICS if revision == 11 else V10_CONSOLE_METRICS
 
         def selected_print(*values, **kwargs):
             if len(values) == 1 and isinstance(values[0], str):
-                message = select_compact_console_metrics(values[0], previous_stages)
+                message = select_compact_console_metrics(values[0], previous_stages, metrics=metrics)
                 values = (repeat_console_episode_metrics(message, previous_episode_rows),)
             builtins.print(*values, **kwargs)
 

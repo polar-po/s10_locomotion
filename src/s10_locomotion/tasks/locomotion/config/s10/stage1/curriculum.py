@@ -784,27 +784,42 @@ def progressive_curriculum(env, env_ids, command_name="base_velocity"):
 
 
 class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
-    """v10_1: 진단만 추가합니다. 기존 과제 점수와 승급 기준은 유지합니다."""
+    """자세 진단만 추가합니다. 기존 과제 점수와 승급 기준은 유지합니다."""
 
     def __init__(self, cfg, env):
         super().__init__(cfg, env)
+        self.diagnostic_prefix = getattr(cfg, "diagnostic_prefix", "v10_1")
         names = {
             "stop": (
-                "linear_pass", "yaw_pass", "wheel_pass", "leg_speed_pass", "posture_pass",
-                "tilt_pass", "height_pass", "all_contact_pass", "valid_rays_pass", "geometry_pass",
+                "linear_pass",
+                "yaw_pass",
+                "wheel_pass",
+                "leg_speed_pass",
+                "posture_pass",
+                "tilt_pass",
+                "height_pass",
+                "all_contact_pass",
+                "valid_rays_pass",
+                "geometry_pass",
             ),
             "move": (),
             "cycle": ("linear_pass", "yaw_pass", "tracking_pass", "linear_error", "yaw_error"),
         }
         common = (
-            "geometry_x_error_m", "geometry_y_error_m", "stance_length_m", "front_width_m",
-            "rear_width_m", "relative_wheel_radps", "absolute_wheel_radps", "wheel_center_mps",
+            "geometry_x_error_m",
+            "geometry_y_error_m",
+            "stance_length_m",
+            "front_width_m",
+            "rear_width_m",
+            "relative_wheel_radps",
+            "absolute_wheel_radps",
+            "wheel_center_mps",
         )
         for phase, extra in names.items():
-            counter = f"v10_1_{phase}_steps"
+            counter = f"{self.diagnostic_prefix}_{phase}_steps"
             self.advanced_counts[counter] = torch.zeros_like(self.ramp_age)
-            for name in (common + extra if phase != "cycle" else extra):
-                key = f"v10_1_{phase}_{name}"
+            for name in common + extra if phase != "cycle" else extra:
+                key = f"{self.diagnostic_prefix}_{phase}_{name}"
                 self.metrics[key] = torch.zeros_like(self.ramp_age)
                 self.metric_denominators[key] = counter
         self.cycle_count = torch.zeros_like(self.ramp_age, dtype=torch.long)
@@ -812,14 +827,17 @@ class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
         self.cycle_velocity = torch.zeros_like(self.command)
 
     def _diagnostic_record(self, phase, mask, values):
-        self.advanced_counts[f"v10_1_{phase}_steps"] += mask
+        self.advanced_counts[f"{self.diagnostic_prefix}_{phase}_steps"] += mask
         for name, value in values.items():
-            self.metrics[f"v10_1_{phase}_{name}"] += value * mask
+            self.metrics[f"{self.diagnostic_prefix}_{phase}_{name}"] += value * mask
 
     def _update_metrics(self):
         super()._update_metrics()
         from .signals import (
-            adaptive_support_state, nominal_wheel_xy_tensor, wheel_centers_body_xy, wheel_motion_diagnostics,
+            adaptive_support_state,
+            nominal_wheel_xy_tensor,
+            wheel_centers_body_xy,
+            wheel_motion_diagnostics,
         )
 
         env, data = self._env, self.robot.data
@@ -854,9 +872,14 @@ class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
 
         params = dict(env.cfg.rewards.support_width.params)
         params.pop("scale")
+        params.pop("stopped_multiplier", None)  # 보상 크기는 형상 허용 범위를 바꾸지 않습니다.
         tolerance = geometry_tolerances(
-            self.command, nominal, ground.amax(1) - ground.amin(1), self.cfg.walking,
-            self.cfg.duty_factor / self.cfg.gait_frequency, **params,
+            self.command,
+            nominal,
+            ground.amax(1) - ground.amin(1),
+            self.cfg.walking,
+            self.cfg.duty_factor / self.cfg.gait_frequency,
+            **params,
         )
         stop_values["geometry_pass"] = (error <= tolerance).all(dim=-1).all(dim=-1)
         self._diagnostic_record("stop", settled & rest, stop_values)
@@ -879,10 +902,17 @@ class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
         yaw_error = (mean[:, 2] - self.command[:, 2]).abs()
         linear_tol, yaw_tol = tracking_tolerances(self.command)
         linear_good, yaw_good = linear_error <= linear_tol, yaw_error <= yaw_tol
-        self._diagnostic_record("cycle", complete, {
-            "linear_pass": linear_good, "yaw_pass": yaw_good, "tracking_pass": linear_good & yaw_good,
-            "linear_error": linear_error, "yaw_error": yaw_error,
-        })
+        self._diagnostic_record(
+            "cycle",
+            complete,
+            {
+                "linear_pass": linear_good,
+                "yaw_pass": yaw_good,
+                "tracking_pass": linear_good & yaw_good,
+                "linear_error": linear_error,
+                "yaw_error": yaw_error,
+            },
+        )
         self.cycle_count[complete] = 0
         self.cycle_velocity[complete] = 0
 

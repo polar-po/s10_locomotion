@@ -198,3 +198,28 @@ def test_v10_repeats_last_console_metrics_without_recording_stale_tensorboard_sa
     configure_training_console(empty, revision=10)
     log(empty)
     assert "Episode_Reward/" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("revision", (10, 101, 11))
+def test_posture_rows_are_visible_only_for_v11_without_changing_tensorboard(revision, capsys):
+    result, records = logger()
+    full, full_records = logger()
+    values = {
+        "Metrics/base_velocity/posture_stop_geometry_x_error_m": 0.12,
+        "Metrics/base_velocity/posture_stop_stance_length_m": 0.22,
+        "Metrics/base_velocity/posture_stop_geometry_pass": 0.0,
+        "Metrics/base_velocity/posture_stop_posture_pass": 0.0,
+        "Metrics/base_velocity/posture_stop_wheel_pass": 0.02,
+        "Metrics/base_velocity/posture_stop_relative_wheel_radps": 0.4,
+    }
+    result.ep_extras[0].update(values)
+    full.ep_extras[0].update(values)
+    log(full)
+    capsys.readouterr()
+    configure_training_console(result, revision=revision)
+    log(result)
+    output = capsys.readouterr().out
+    assert records == full_records
+    assert "Episode_Reward/posture:" in output
+    assert ("posture_stop_geometry_x_error_m:" in output) == (revision == 11)
+    assert "posture_stop_relative_wheel_radps:" not in output

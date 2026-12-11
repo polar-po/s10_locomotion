@@ -32,6 +32,15 @@ SUMMARY_TAGS = (
     "Metrics/base_velocity/error_vel_xy",
     "Metrics/base_velocity/error_vel_yaw",
     "Episode_Termination/time_out",
+    "Metrics/base_velocity/posture_stop_geometry_x_error_m",
+    "Metrics/base_velocity/posture_stop_geometry_y_error_m",
+    "Metrics/base_velocity/posture_stop_stance_length_m",
+    "Metrics/base_velocity/posture_stop_geometry_pass",
+    "Metrics/base_velocity/posture_stop_posture_pass",
+    "Metrics/base_velocity/posture_stop_wheel_pass",
+    "Metrics/base_velocity/posture_move_geometry_x_error_m",
+    "Metrics/base_velocity/posture_move_stance_length_m",
+    "Metrics/base_velocity/posture_cycle_tracking_pass",
 )
 
 

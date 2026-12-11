@@ -249,7 +249,7 @@ def validate_checkpoint_revision(checkpoint, env_cfg):
 
     revision = getattr(env_cfg, "stage1_revision", None)
     params = Path(checkpoint).expanduser().resolve().parent / "params" / "env.yaml"
-    if revision in (6, 7, 8, 9, 10, 101) and not params.is_file():
+    if revision in (6, 7, 8, 9, 10, 101, 11) and not params.is_file():
         raise ValueError(f"v{revision} 행동 의미를 확인하려면 체크포인트의 params/env.yaml이 필요합니다.")
     if revision is None or not params.is_file():
         return
@@ -271,10 +271,10 @@ def validate_checkpoint_revision(checkpoint, env_cfg):
     if saved_revision != revision:
         guidance = (
             "v2/v3·v4·v5는 기존 Task, v6는 Stage1V6, v7은 Stage1V7, "
-            "v8/v9/v10/v10_1은 같은 버전·교사/학생 역할의 Task에서 재생하세요."
+            "v8/v9/v10/v10_1/v11은 같은 버전·교사/학생 역할의 Task에서 재생하세요."
         )
         raise ValueError(f"체크포인트는 1단계 v{saved_revision}, task는 v{revision}입니다. " + guidance)
-    if revision in (7, 8, 9, 10, 101):
+    if revision in (7, 8, 9, 10, 101, 11):
         if (
             saved.get("velocity_source") != env_cfg.velocity_source
             or int(saved.get("velocity_history_length", -1)) != env_cfg.velocity_history_length
@@ -283,7 +283,7 @@ def validate_checkpoint_revision(checkpoint, env_cfg):
         walking = saved.get("commands", {}).get("base_velocity", {}).get("walking")
         if str(walking).lower() != str(env_cfg.commands.base_velocity.walking).lower():
             raise ValueError("주행/보행 체크포인트의 task가 다릅니다.")
-        if revision in (8, 9, 10, 101) and saved.get("learning_role") != env_cfg.learning_role:
+        if revision in (8, 9, 10, 101, 11) and saved.get("learning_role") != env_cfg.learning_role:
             raise ValueError("교사/학생 체크포인트의 역할이 다릅니다.")
 
 
@@ -356,7 +356,7 @@ def main(argv=None):
                         print(
                             f"Shift는 입력 방향별 샘플링 상한을 사용합니다. 종류별 단계: {term.keyboard_speed_stages}"
                         )
-                    if getattr(env_cfg, "stage1_revision", None) in (8, 9, 10, 101):
+                    if getattr(env_cfg, "stage1_revision", None) in (8, 9, 10, 101, 11):
                         print("Shift는 목표 명령 범위입니다. 실제 도달 성능은 고정 완료 평가로 확인하세요.")
                     print(f"명령 전환: {'즉시 변경' if args.raw_commands else '학습 범위의 완충 적용'}")
                     if args.untrained_limits:

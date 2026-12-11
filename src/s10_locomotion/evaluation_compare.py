@@ -21,8 +21,8 @@ def locomotion_mode(task):
 
 
 def comparison_conditions(conditions):
-    # v10과 v10_1의 버전 표기만 맞춥니다. 뒤의 실제 평가 조건 차이는 계속 거부합니다.
-    return re.sub(r"^v(?:10|101|10_1) gate:", "v10 gate:", conditions)
+    # 동일 평가를 쓰는 v10/v10_1/v11의 버전 표기만 맞추고 실제 조건 차이는 거부합니다.
+    return re.sub(r"^v(?:10|101|10_1|11) gate:", "v10 gate:", conditions)
 
 
 def load_pair(baseline, candidate):

@@ -119,7 +119,7 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
     cfg.scene.num_envs = len(cases)
     cfg.episode_length_s = 60
     generator = cfg.scene.terrain.terrain_generator
-    if cfg.stage1_revision in (10, 101) and not stage1_gate:
+    if cfg.stage1_revision in (10, 101, 11) and not stage1_gate:
         from isaaclab.terrains import TerrainGenerator, TerrainGeneratorCfg
 
         from s10_locomotion.tasks.locomotion.config.s10.stage1.events import TerrainSafeRootReset
@@ -165,7 +165,7 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
             )
             for i, (terrain, angle, amplitude) in enumerate(variants)
         }
-        if cfg.stage1_revision in (9, 10, 101):
+        if cfg.stage1_revision in (9, 10, 101, 11):
             from isaaclab.terrains import HfPyramidSlopedTerrainCfg
 
             generator.size = (40.0, 40.0)  # 학습과 같은 정사각형 경사 프로필을 사용합니다.
@@ -237,7 +237,7 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
             actuator.pos_bias_range = (0, 0)
             actuator.min_delay = actuator.max_delay = 0
             actuator.t_n_vel_range = (0.35, 0.35)
-    elif cfg.stage1_revision in (9, 10, 101):
+    elif cfg.stage1_revision in (9, 10, 101, 11):
         # 평가 시작 시에는 아직 체크포인트의 진행도가 복원되지 않았습니다.
         # randomized 평가는 명시적으로 최종 모터 랜덤화 범위를 사용합니다.
         params = cfg.events.randomize_actuator_gains.params
@@ -343,7 +343,7 @@ def main(argv=None):
         + [f"Research-S10-Stage1V7-{mode}-Oracle" for mode in ("Drive", "Walk")]
         + [
             f"Research-S10-Stage1V{'10_1' if revision == 101 else revision}-{mode}-{role}"
-            for revision in (8, 9, 10, 101)
+            for revision in (8, 9, 10, 101, 11)
             for mode in ("Drive", "Walk")
             for role in ("Teacher", "Student")
         ],
@@ -369,8 +369,8 @@ def main(argv=None):
     if args.stage1_gate:
         from s10_locomotion.stage1_gate import gate_cases
 
-        if cfg.stage1_revision not in (8, 9, 10, 101) or args.fast or args.repeats < 3:
-            parser.error("--stage1-gate는 v8/v9/v10/v10_1, repeats>=3, --fast 없는 고정 평가입니다.")
+        if cfg.stage1_revision not in (8, 9, 10, 101, 11) or args.fast or args.repeats < 3:
+            parser.error("--stage1-gate는 v8/v9/v10/v10_1/v11, repeats>=3, --fast 없는 고정 평가입니다.")
         cases = gate_cases(cfg.commands.base_velocity.walking, args.repeats)
     else:
         cases = cases_for(cfg.commands.base_velocity.walking, args.repeats, args.fast)
@@ -402,7 +402,7 @@ def main(argv=None):
             "2s settle + 10s command + 4s stop; no observation noise/push; "
             + ("randomized dynamics" if args.randomized else "nominal dynamics")
         )
-        if cfg.stage1_revision in (9, 10, 101):
+        if cfg.stage1_revision in (9, 10, 101, 11):
             metadata["conditions"] = metadata["conditions"].replace(
                 "v8 gate:", f"v{cfg.stage1_revision} gate: pyramid slope starts;"
             )
@@ -460,7 +460,7 @@ def main(argv=None):
                             quat.reshape(-1, 4), quat.new_tensor([0, -1, 0]).expand(count * 4, 3)
                         ).reshape(count, 4, 3)
                         wheel_normal = normal[:, None].expand(-1, 4, -1).clone()
-                        if cfg.stage1_revision in (9, 10, 101) and args.stage1_gate:
+                        if cfg.stage1_revision in (9, 10, 101, 11) and args.stage1_gate:
                             from s10_locomotion.tasks.locomotion.config.s10.stage1.events import pyramid_height_offset
 
                             configs = list(base.scene.terrain.cfg.terrain_generator.sub_terrains.values())
@@ -524,7 +524,7 @@ def main(argv=None):
                             "angles": roll_pitch(d) * 180 / math.pi,
                         }.items():
                             record(name, value)
-                        if cfg.stage1_revision in (10, 101):
+                        if cfg.stage1_revision in (10, 101, 11):
                             from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import (
                                 nominal_wheel_xy_tensor,
                             )
@@ -532,7 +532,7 @@ def main(argv=None):
                             record("geometry_xy_error", (local[..., :2] - nominal).abs())
                             record("stance_length", local[:, :2, 0].mean(1) - local[:, 2:, 0].mean(1))
                             record("absolute_wheel_axis_speed", (angular * axis).sum(-1))
-                        if cfg.stage1_revision in (9, 10, 101):
+                        if cfg.stage1_revision in (9, 10, 101, 11):
                             ground = wheel_ground(base, term.wheel_ids)
                             record("ground_span", ground.amax(1) - ground.amin(1))
                         if getattr(term.cfg, "support_profile", None):
@@ -554,14 +554,14 @@ def main(argv=None):
                 summary = summarize(
                     cases,
                     arrays,
-                    yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10, 101) else 0.10,
-                    support_metrics=cfg.stage1_revision in (9, 10, 101),
+                    yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10, 101, 11) else 0.10,
+                    support_metrics=cfg.stage1_revision in (9, 10, 101, 11),
                 )
                 (output / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False))
                 if args.stage1_gate:
                     from s10_locomotion.stage1_gate import assess_gate
 
-                    if cfg.stage1_revision in (9, 10, 101):
+                    if cfg.stage1_revision in (9, 10, 101, 11):
                         from s10_locomotion.stage1_gate import assess_capability_gate
 
                         assess_gate = assess_capability_gate
@@ -571,7 +571,7 @@ def main(argv=None):
                         cfg.commands.base_velocity.walking,
                         cfg.learning_role,
                         args.randomized,
-                        **({"revision": cfg.stage1_revision} if cfg.stage1_revision in (9, 10, 101) else {}),
+                        **({"revision": cfg.stage1_revision} if cfg.stage1_revision in (9, 10, 101, 11) else {}),
                     )
                     (output / "gate.json").write_text(json.dumps(gate, indent=2, allow_nan=False))
                     print(

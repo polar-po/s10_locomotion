@@ -74,3 +74,16 @@ v5 이어 학습은 커리큘럼 진행도와 지형 레벨도 복원합니다. 
 기존 `git add .` → `git commit` → `git push`로 소스와 보고서를 함께 올릴 수 있습니다.
 체크포인트·원본 TensorBoard·재생 조작 로그·영상은 계속 제외합니다.
 완료된 v10 주행·보행 보고서와 수동 내보내기 방법은 [학습 기록](docs/experiments/README.md)에 있습니다.
+
+## v11 처음부터 학습
+
+`env_cfg_v11.py`와 `rewards_v11.py`에서 이동 지지 형상 가중치 `-0.30`을 유지하고
+정지 시에만 실효 가중치를 `-0.60`으로 강화합니다. [v11 설계·로그·초기화 범위](docs/stage1_v11.md)를 확인하세요.
+
+```bash
+cd /home/noh/s10/s10_locomotion
+bash scripts/train_stage1_v11.sh both teacher
+```
+
+체크포인트 없이 랜덤 초기화하고 커리큘럼 0단계부터 주행 5000회 후 보행 5000회를 실행합니다.
+시작 학습률은 두 정책 모두 `0.001`, adaptive입니다. `drive`/`walk`로 개별 실행할 수 있습니다.
