@@ -1,0 +1,406 @@
+"""학습 설정과 분리된 S10 키보드 명령 및 RSL-RL 정책 재생입니다."""
+
+import argparse
+from collections.abc import Callable
+from datetime import datetime
+from pathlib import Path
+
+from isaaclab.utils import replace
+
+from s10_locomotion.playback_terrain import configure_compact_terrain
+from s10_locomotion.tasks.locomotion.config.s10.stage1.commands import Stage1VelocityCommand
+from s10_locomotion.tasks.locomotion.mdp.commands import UniformThresholdVelocityCommand
+
+CONTROLS = """시각화 창을 클릭하고 영문 입력 상태에서 조작하세요.
+I / K: 전진 / 후진       J / L: 왼쪽 / 오른쪽 이동
+U / O: 왼쪽 / 오른쪽 회전
+키를 놓으면 정지 명령. X는 다른 이동 키보다 우선하는 정지 명령입니다.
+여러 키를 함께 누를 수 있습니다. 명령은 몸통 기준입니다.
+기본 속도: 전후 0.5 m/s, 좌우 0.25 m/s, 회전 0.75 rad/s
+왼쪽 Shift와 함께: 전후 1.0 m/s, 좌우 0.4 m/s, 회전 1.0 rad/s
+WASD: 기존 카메라 이동. Space: 시뮬레이션 일시정지 / 재개.
+종료: Esc 또는 터미널 Ctrl+C. 에피소드 재시작은 뷰어의 Reset Episode를 사용하세요.
+"""
+
+
+def keyboard_velocity(is_down: Callable[[str], bool]) -> tuple[float, float, float]:
+    """Go2와 같은 키 배치로 몸통 기준 (vx, vy, yaw rate)를 만듭니다."""
+    if is_down("x"):
+        return (0.0, 0.0, 0.0)
+    speeds = (1.0, 0.4, 1.0) if is_down("shift") else (0.5, 0.25, 0.75)
+    return tuple(
+        speed * (int(is_down(positive)) - int(is_down(negative)))
+        for speed, (positive, negative) in zip(speeds, (("i", "k"), ("j", "l"), ("u", "o")), strict=True)
+    )
+
+
+class KeyboardVelocityCommand(UniformThresholdVelocityCommand):
+    """Deep의 명령 인터페이스·추가 지표를 유지하고 자동 샘플링을 대체합니다."""
+
+    def __init__(self, cfg, env):
+        self._last_target = None
+        super().__init__(cfg, env)
+
+    def _resample_command(self, env_ids):
+        # 초기 reset과 주기적 재샘플링에서도 임의 명령을 넣지 않습니다.
+        self._update_command()
+
+    def _update_command(self):
+        viewer = next((viz for viz in self._env.sim.visualizers if viz.cfg.visualizer_type == "newton_gl"), None)
+        if viewer is None:
+            raise RuntimeError("키보드 재생에는 --viz newton_gl이 필요합니다.")
+        target = keyboard_velocity(viewer.is_key_down)
+        for axis, value in enumerate(target):
+            self.vel_command_b[:, axis] = value
+        self.is_heading_env.zero_()
+        self.is_standing_env.fill_(target == (0.0, 0.0, 0.0))
+        if target != self._last_target:
+            print(f"속도 명령: vx={target[0]:+.2f} m/s, vy={target[1]:+.2f} m/s, yaw={target[2]:+.2f} rad/s")
+            self._last_target = target
+
+
+def stage1_keyboard_velocity(is_down, cfg, learned_limits=None):
+    """일반 키는 초기 상한, Shift는 제공된 학습 상한 또는 명시적인 최종 상한입니다."""
+    if is_down("x"):
+        return (0.0, 0.0, 0.0)
+    bounds = (
+        (cfg.ranges.lin_vel_x, cfg.ranges.lin_vel_y, cfg.ranges.ang_vel_z) if is_down("shift") else (cfg.initial_ranges)
+    )
+    if is_down("shift") and learned_limits is not None:
+        bounds = learned_limits
+    result = []
+    for (low, high), (positive, negative) in zip(bounds, (("i", "k"), ("j", "l"), ("u", "o")), strict=True):
+        direction = int(is_down(positive)) - int(is_down(negative))
+        result.append(high if direction > 0 else low if direction < 0 else 0.0)
+    # 대각 입력에서도 병진 속도 크기가 전진 상한을 넘지 않도록 합니다.
+    norm = (result[0] ** 2 + result[1] ** 2) ** 0.5
+    scale = min(1.0, bounds[0][1] / max(norm, 1e-6))
+    return (result[0] * scale, result[1] * scale, result[2])
+
+
+def capability_keyboard_limits(term, target):
+    """전체 평균 대신 해당 명령 종류에서 샘플링하던 상한을 사용합니다."""
+    x, y, yaw = target
+    groups = []
+    if x:
+        name = "forward" if x > 0 else "backward"
+        groups.append(name + ("_left" if yaw > 0 else "_right") if yaw else name)
+    elif yaw:
+        groups.append("left_turn" if yaw > 0 else "right_turn")
+    if y:
+        groups.append("left_side" if y > 0 else "right_side")
+    if not groups:
+        groups = ["stop"]
+    stage = min(term.keyboard_speed_stages.get(group, 0) for group in groups)
+    fraction = stage / term.cfg.capability["stages"]
+    return (term.initial + fraction * (term.final - term.initial)).tolist()
+
+
+class _Stage1KeyboardMixin:
+    """보행 위상과 지표는 유지하면서 명령만 직접 키 입력으로 대체합니다."""
+
+    def __init__(self, cfg, env):
+        self._last_target = None
+        super().__init__(cfg, env)
+        self.progress = cfg.initial_progress
+
+    def _resample_command(self, env_ids):
+        self._last_target = None
+        self._update_command()
+
+    def _update_command(self):
+        viewer = next((viz for viz in self._env.sim.visualizers if viz.cfg.visualizer_type == "newton_gl"), None)
+        if viewer is None:
+            raise RuntimeError("키보드 재생에는 --viz newton_gl이 필요합니다.")
+        learned = self.limits.tolist() if self.cfg.improved_control and not self.cfg.keyboard_untrained else None
+        if hasattr(self, "keyboard_speed_stages") and not self.cfg.keyboard_untrained:
+            requested = stage1_keyboard_velocity(viewer.is_key_down, self.cfg)
+            learned = capability_keyboard_limits(self, requested)
+        target = stage1_keyboard_velocity(viewer.is_key_down, self.cfg, learned)
+        if target != self._last_target:
+            self.segment_age.zero_()
+            if self.cfg.improved_control:
+                self.ramp_start.copy_(self.vel_command_b)
+                self.target[:] = self.target.new_tensor(target)
+                self.ramp_age.zero_()
+                duration = self.cfg.ramp_time + (0.10 - self.cfg.ramp_time) * self.transition_progress
+                self.ramp_duration.fill_(0.0 if self.cfg.keyboard_raw else duration)
+        else:
+            self.segment_age += self._env.step_dt
+        if self.cfg.improved_control:
+            self.ramp_age += self._env.step_dt
+            alpha = (self.ramp_age / self.ramp_duration.clamp_min(1e-6)).clamp(max=1)
+            self.vel_command_b[:] = self.ramp_start.lerp(self.target, alpha[:, None])
+        else:
+            for axis, value in enumerate(target):
+                self.vel_command_b[:, axis] = value
+        self._advance_gait()
+        if target != self._last_target:
+            print(f"속도 명령: vx={target[0]:+.2f} m/s, vy={target[1]:+.2f} m/s, yaw={target[2]:+.2f} rad/s")
+            self._last_target = target
+
+
+class Stage1KeyboardVelocityCommand(_Stage1KeyboardMixin, Stage1VelocityCommand):
+    """수정된 1단계 정책의 키보드 명령입니다."""
+
+
+def configure_keyboard(env_cfg):
+    """이 재생 인스턴스의 명령 소스를 바꾸고 시간 제한 자동 종료를 해제합니다."""
+    command = env_cfg.commands.base_velocity
+    stage1 = issubclass(command.class_type, Stage1VelocityCommand)
+    env_cfg.commands.base_velocity = replace(
+        command,
+        class_type=Stage1KeyboardVelocityCommand if stage1 else KeyboardVelocityCommand,
+        ranges=replace(command.ranges, heading=None),
+        heading_command=False,
+        rel_heading_envs=0.0,
+        rel_standing_envs=0.0,
+        debug_vis=False,
+    )
+    # 사용자 명령을 자동 커리큘럼으로 변경하지 않습니다.
+    env_cfg.curriculum.command_levels = None
+    if stage1:
+        env_cfg.commands.base_velocity.curriculum_enabled = False
+        env_cfg.curriculum.forward_speed = None
+    env_cfg.terminations.time_out = None
+
+
+def parse_args(argv=None):
+    from isaaclab.app import add_launcher_args
+
+    parser = argparse.ArgumentParser(description="저장된 S10 정책을 IJKL/UO 키로 직접 조작합니다.")
+    parser.add_argument("--checkpoint", type=Path, required=True, help="재생할 로컬 체크포인트 경로")
+    parser.add_argument("--task", default="Research-S10-Stage1-Drive")
+    parser.add_argument("--rl_library", choices=("rsl_rl",), default="rsl_rl")
+    parser.add_argument("--num_envs", type=int, choices=(1,), default=1, help="키보드 재생은 로봇 1대로 실행합니다.")
+    parser.add_argument("--seed", type=int, default=None)
+    parser.add_argument("--train_env_cfg", action="store_true", help="학습 때의 관측 노이즈를 포함합니다.")
+    parser.add_argument("--training_map", action="store_true", help="작은 재생 지도 대신 원래 학습 지도를 사용합니다.")
+    parser.add_argument("--fast", action="store_true", help="실시간 속도 제한을 해제합니다.")
+    parser.add_argument("--no_control_plots", action="store_true", help="S10 제어 계측 Live Plots를 끕니다.")
+    parser.add_argument(
+        "--telemetry-output", type=Path, help="자동 저장 폴더 대신 사용할 새 경로 (기본: results/play_control/실행시각)"
+    )
+    parser.add_argument("--raw_commands", action="store_true", help="v5 키보드 명령을 완충 없이 즉시 바꿉니다.")
+    parser.add_argument(
+        "--untrained_limits", action="store_true", help="v5 Shift에서 학습 도달 상한 대신 최종 목표 상한을 사용합니다."
+    )
+    parser.add_argument(
+        "--training_disturbances", action="store_true", help="재생 중에도 학습 설정의 주기적 밀침을 적용합니다."
+    )
+    add_launcher_args(parser)
+    args, overrides = parser.parse_known_args(argv)
+    if args.telemetry_output is not None and args.telemetry_output.expanduser().exists():
+        parser.error("기존 기록을 보존하기 위해 새 --telemetry-output 경로가 필요합니다.")
+    if any("=" not in token or token.startswith("--") for token in overrides):
+        parser.error(f"알 수 없는 인자: {' '.join(overrides)}")
+    if args.visualizer is None:
+        args.visualizer = ["newton_gl"]
+    if args.visualizer != ["newton_gl"]:
+        parser.error("키보드 재생은 --viz newton_gl만 지원합니다.")
+    args.real_time = not args.fast
+    args.video = False
+    args.video_length = None
+    return args, overrides
+
+
+def telemetry_output_path(args):
+    """기본 계측은 실행마다 새 경로를 사용합니다. 명시한 저장 경로는 그대로 유지합니다."""
+    if args.telemetry_output is not None:
+        return args.telemetry_output
+    if args.no_control_plots:
+        return None
+    return Path("results/play_control") / datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
+
+
+def prepare_configs(args, overrides=()):
+    from isaaclab_rl.rsl_rl import check_rsl_rl_version, handle_deprecated_rsl_rl_cfg
+
+    from isaaclab_tasks.utils import resolve_task_config
+
+    import s10_locomotion.tasks  # noqa: F401
+
+    env_cfg, agent_cfg = resolve_task_config(
+        args.task, "rsl_rl_cfg_entry_point", play_mode=not args.train_env_cfg, overrides=overrides
+    )
+    validate_checkpoint_revision(args.checkpoint, env_cfg)
+    agent_cfg = handle_deprecated_rsl_rl_cfg(agent_cfg, check_rsl_rl_version())
+    env_cfg.scene.num_envs = args.num_envs
+    if args.seed is not None:
+        agent_cfg.seed = args.seed
+    env_cfg.seed = agent_cfg.seed
+    configure_keyboard(env_cfg)
+    if not args.training_disturbances:
+        env_cfg.events.randomize_push_robot = None
+    command = env_cfg.commands.base_velocity
+    if issubclass(command.class_type, Stage1VelocityCommand):
+        command.keyboard_raw = args.raw_commands
+        command.keyboard_untrained = args.untrained_limits
+    # 추론에서는 학습용 증강을 만들 필요가 없습니다.
+    agent_cfg.algorithm.symmetry_cfg = None
+    if issubclass(env_cfg.commands.base_velocity.class_type, Stage1VelocityCommand) and not args.training_map:
+        configure_compact_terrain(env_cfg)
+    return env_cfg, agent_cfg
+
+
+def validate_checkpoint_revision(checkpoint, env_cfg):
+    """관측·물리·보상 설정 버전이 다른 체크포인트를 섞어 재생하지 않습니다."""
+    import yaml
+
+    revision = getattr(env_cfg, "stage1_revision", None)
+    params = Path(checkpoint).expanduser().resolve().parent / "params" / "env.yaml"
+    if revision in (6, 7, 8, 9, 10) and not params.is_file():
+        raise ValueError(f"v{revision} 행동 의미를 확인하려면 체크포인트의 params/env.yaml이 필요합니다.")
+    if revision is None or not params.is_file():
+        return
+    # BaseLoader는 python tuple 등 저장 태그를 실행하지 않고 문자열로만 읽습니다.
+    saved = yaml.load(params.read_text(), Loader=yaml.BaseLoader)
+    saved_revision = int(saved.get("stage1_revision", 1))
+    previous = 3 if env_cfg.commands.base_velocity.walking else 2
+    if revision == 5 and saved_revision in (previous, 4):
+        # 성공한 기존 정책의 관측·행동·물리는 유지하고 원래 고정 출발 위상을 사용합니다.
+        env_cfg.commands.base_velocity.advanced_curriculum = saved_revision == 4
+        env_cfg.commands.base_velocity.improved_control = False
+        env_cfg.rewards.mirror_posture.params["turning_weight"] = 0.0
+        env_cfg.stage1_revision = saved_revision
+        generator = saved.get("scene", {}).get("terrain", {}).get("terrain_generator", {})
+        if "size" in generator:
+            env_cfg.scene.terrain.terrain_generator.size = tuple(float(x) for x in generator["size"])
+        print(f"기존 v{saved_revision} 정책 재생: 저장 당시 보행 위상 유지. v5 보상으로 학습된 정책이 아닙니다.")
+        return
+    if saved_revision != revision:
+        guidance = (
+            "v2/v3·v4·v5는 기존 Task, v6는 Stage1V6, v7은 Stage1V7, "
+            "v8/v9/v10은 같은 버전·교사/학생 역할의 Task에서 재생하세요."
+        )
+        raise ValueError(f"체크포인트는 1단계 v{saved_revision}, task는 v{revision}입니다. " + guidance)
+    if revision in (7, 8, 9, 10):
+        if (
+            saved.get("velocity_source") != env_cfg.velocity_source
+            or int(saved.get("velocity_history_length", -1)) != env_cfg.velocity_history_length
+        ):
+            raise ValueError("추정/Oracle 종류 또는 히스토리 길이가 다른 체크포인트입니다.")
+        walking = saved.get("commands", {}).get("base_velocity", {}).get("walking")
+        if str(walking).lower() != str(env_cfg.commands.base_velocity.walking).lower():
+            raise ValueError("주행/보행 체크포인트의 task가 다릅니다.")
+        if revision in (8, 9, 10) and saved.get("learning_role") != env_cfg.learning_role:
+            raise ValueError("교사/학생 체크포인트의 역할이 다릅니다.")
+
+
+def frame_robot(env):
+    """시작할 때만 로봇을 가까이 비춥니다. 이후 카메라는 사용자가 조작합니다."""
+    position = env.scene["robot"].data.root_pos_w.torch[0].cpu().tolist()
+    for viewer in env.sim.visualizers:
+        if viewer.cfg.visualizer_type == "newton_gl":
+            viewer.set_camera_view((position[0] + 3.0, position[1] - 3.0, position[2] + 1.8), position)
+
+
+def main(argv=None):
+    args, overrides = parse_args(argv)
+    checkpoint = args.checkpoint.expanduser().resolve()
+    if not checkpoint.is_file():
+        raise FileNotFoundError(f"체크포인트를 찾을 수 없습니다: {checkpoint}")
+
+    import gymnasium as gym
+
+    from isaaclab.app import launch_simulation
+
+    from isaaclab_rl.entrypoints.common import close_env, run_playback
+    from isaaclab_rl.rsl_rl import RslRlVecEnvWrapper
+
+    from s10_locomotion.control_telemetry import PLOT_HELP, ControlTelemetry, write_control_report
+    from s10_locomotion.training import create_playback_runner
+
+    env_cfg, agent_cfg = prepare_configs(args, overrides)
+    print(f"Task: {args.task}\nCheckpoint: {checkpoint}")
+    print("키보드 재생: 20초 자동 종료 해제. 초기 자세·물성·모터 랜덤화는 task 설정을 유지합니다.")
+    if issubclass(env_cfg.commands.base_velocity.class_type, Stage1VelocityCommand) and not args.training_map:
+        print("재생 지도: 4m 타일 2행×4열, 총 8×16m(외곽 제외). 평지에서 시작합니다.")
+        print("열(+Y): 평지 → 요철 → 경사 → 역경사. 행(+X): 낮은 난도 → 높은 난도.")
+    else:
+        print("지도: 원래 학습 지도.")
+    print(f"관측 노이즈: {'학습 설정 유지' if args.train_env_cfg else '일반 재생 설정(비활성)'}")
+    with launch_simulation(env_cfg, args):
+        env = gym.make(args.task, cfg=env_cfg)
+        telemetry = None
+        try:
+            wrapped = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
+            runner = create_playback_runner(wrapped, agent_cfg)
+            infos = runner.load(str(checkpoint), map_location=wrapped.device)
+            term = env.unwrapped.command_manager.get_term("base_velocity")
+            if isinstance(term, Stage1VelocityCommand) and term.cfg.improved_control:
+                from s10_locomotion.training import restore_progress
+
+                state = (infos or {}).get("s10_curriculum")
+                if state is None:
+                    print("체크포인트에 학습 도달 범위가 없어 초기 명령 범위로 제한합니다.")
+                else:
+                    restore_progress(env.unwrapped, state)
+            policy = runner.get_inference_policy(device=wrapped.device)
+            obs = wrapped.get_observations()
+            frame_robot(env.unwrapped)
+            command_cfg = env_cfg.commands.base_velocity
+            if isinstance(
+                env.unwrapped.command_manager.get_term("base_velocity"),
+                Stage1VelocityCommand,
+            ):
+                print(CONTROLS.split("기본 속도:")[0])
+                print(f"일반 키 범위: {command_cfg.initial_ranges}")
+                print(
+                    f"Shift 범위: vx={command_cfg.ranges.lin_vel_x}, vy={command_cfg.ranges.lin_vel_y}, "
+                    f"yaw={command_cfg.ranges.ang_vel_z}"
+                )
+                if term.cfg.improved_control:
+                    print(f"실제 Shift 범위: {term.final.tolist() if args.untrained_limits else term.limits.tolist()}")
+                    if hasattr(term, "keyboard_speed_stages") and not args.untrained_limits:
+                        print(
+                            f"Shift는 입력 방향별 샘플링 상한을 사용합니다. 종류별 단계: {term.keyboard_speed_stages}"
+                        )
+                    if getattr(env_cfg, "stage1_revision", None) in (8, 9, 10):
+                        print("Shift는 목표 명령 범위입니다. 실제 도달 성능은 고정 완료 평가로 확인하세요.")
+                    print(f"명령 전환: {'즉시 변경' if args.raw_commands else '학습 범위의 완충 적용'}")
+                    if args.untrained_limits:
+                        print("최종 목표 상한은 학습 도달 범위를 넘을 수 있습니다.")
+                else:
+                    print("기존 정책 재생: 키보드 최종 상한은 학습 도달 범위와 다를 수 있습니다.")
+                print(f"주기적 밀침: {'학습 설정 유지' if args.training_disturbances else '비활성'}")
+                print("WASD: 카메라 이동. Space: 일시정지 / 재개. Esc: 종료.")
+            else:
+                print(CONTROLS)
+            if isinstance(term, Stage1VelocityCommand) and (not args.no_control_plots or args.telemetry_output):
+                telemetry = ControlTelemetry(env.unwrapped, telemetry_output_path(args))
+                if telemetry.output is not None:
+                    import json
+
+                    from isaaclab.utils.io import dump_yaml
+
+                    dump_yaml(str(telemetry.output / "env.yaml"), env_cfg)
+                    (telemetry.output / "metadata.json").write_text(
+                        json.dumps({"checkpoint": str(checkpoint), "task": args.task, "seed": env_cfg.seed}, indent=2)
+                    )
+                    print(f"제어 기록 자동 저장: {telemetry.output}")
+                if not args.no_control_plots:
+                    telemetry.attach_live_plots()
+                    print(PLOT_HELP)
+
+            def step():
+                nonlocal obs
+                if not env.unwrapped.sim.is_running():
+                    raise KeyboardInterrupt
+                action = policy(obs)
+                if telemetry is not None:
+                    telemetry.begin(obs, action, policy)
+                obs, _, dones, _ = wrapped.step(action)
+                if telemetry is not None:
+                    telemetry.end(dones)
+                policy.reset(dones)
+
+            # 추론만 수행합니다. learn/save/export를 호출하지 않습니다.
+            run_playback(step, dt=env.unwrapped.step_dt, args_cli=args, env_cfg=env_cfg)
+        finally:
+            close_env(env)
+            if telemetry is not None:
+                telemetry.close()
+                if telemetry.output is not None:
+                    write_control_report(telemetry.output)
+                    print(f"제어 기록: {telemetry.output}")

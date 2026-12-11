@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+script_path="$(readlink -f -- "${BASH_SOURCE[0]}")"
+project_dir="$(dirname -- "$(dirname -- "$script_path")")"
+cd -- "$project_dir"
+exec env -u PYTHONPATH "$project_dir/.venv/bin/python" "$project_dir/scripts/view_scene.py" "$@"

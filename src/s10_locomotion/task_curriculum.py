@@ -1,0 +1,386 @@
+"""과제별 진행도 기반 표본 배분. 물리 환경에 의존하지 않는 v8 학습 상태입니다.
+
+LP-ACRL의 signed learning progress를 사용하되, 명령 종류별 배분량을 고정하고
+쉬운 과제 복습·전체 탐색을 섞습니다. 총 리워드 대신 추종/생존 점수를 받습니다.
+"""
+
+import hashlib
+import json
+import math
+from dataclasses import asdict, dataclass
+
+import torch
+
+
+@dataclass(frozen=True)
+class Task:
+    group: str
+    linear_bin: int
+    yaw_bin: int
+    terrain: int
+    level: int
+
+
+def build_tasks(walking, bins=3, levels=10):
+    groups = {
+        "stop": (False, False),
+        "forward": (True, False),
+        "backward": (True, False),
+        "left_turn": (False, True),
+        "right_turn": (False, True),
+        "forward_left": (True, True),
+        "forward_right": (True, True),
+        "backward_left": (True, True),
+        "backward_right": (True, True),
+    }
+    if walking:
+        groups.update(left_side=(True, False), right_side=(True, False))
+    return [
+        Task(group, i, j, terrain, level)
+        for group, (linear, yaw) in groups.items()
+        for i in range(bins if linear else 1)
+        for j in range(bins if yaw else 1)
+        for terrain in range(4)
+        for level in range(levels if terrain else 1)
+    ]
+
+
+class TaskSampler:
+    def __init__(
+        self,
+        tasks,
+        device="cpu",
+        temperature=0.05,
+        exploration=0.10,
+        rehearsal=0.20,
+        ema=0.20,
+        task_contract=None,
+        previous_task_contracts=(),
+    ):
+        if not tasks or temperature <= 0 or not 0 < ema <= 1:
+            raise ValueError("과제, 양의 temperature, 0 < EMA <= 1이 필요합니다.")
+        if exploration <= 0 or rehearsal < 0 or exploration + rehearsal >= 1:
+            raise ValueError("탐색은 양수이며 탐색+복습 비율은 1 미만이어야 합니다.")
+        self.tasks = tasks
+        self.device = device
+        self.temperature, self.exploration, self.rehearsal, self.ema = temperature, exploration, rehearsal, ema
+        self.groups = tuple(dict.fromkeys(t.group for t in tasks))
+        self.group_ids = torch.tensor([self.groups.index(t.group) for t in tasks], device=device)
+        self.group_sizes = torch.bincount(self.group_ids, minlength=len(self.groups))
+        self.count = torch.zeros(len(tasks), device=device)
+        self.score = torch.zeros_like(self.count)
+        self.progress = torch.zeros_like(self.count)
+        self.survival = torch.zeros_like(self.count)
+        max_bin = max(1, max(max(t.linear_bin, t.yaw_bin) for t in tasks))
+        max_level = max(1, max(t.level for t in tasks))
+        cost = torch.tensor(
+            [(t.linear_bin + t.yaw_bin) / max_bin + t.level / max_level + 0.5 * (t.terrain > 0) for t in tasks],
+            device=device,
+        )
+        self.log_prior = -3.0 * cost
+        contract = dict(
+            tasks=[asdict(t) for t in tasks],
+            temperature=temperature,
+            exploration=exploration,
+            rehearsal=rehearsal,
+            ema=ema,
+            task_contract=task_contract,
+        )
+        self.signature = hashlib.sha256(json.dumps(contract, sort_keys=True, default=str).encode()).hexdigest()
+        self.compatible_signatures = {self.signature}
+        for previous in previous_task_contracts:
+            legacy = contract | {"task_contract": previous}
+            self.compatible_signatures.add(
+                hashlib.sha256(json.dumps(legacy, sort_keys=True, default=str).encode()).hexdigest()
+            )
+
+    def probabilities(self):
+        probabilities = torch.zeros_like(self.score)
+        # 초기에는 쉬운 과제 prior를 사용하고, 경험이 쌓이면 진행도가 배분을 결정합니다.
+        anneal = torch.exp(-self.count.sum() / (10.0 * len(self.tasks)))
+        for group in range(len(self.groups)):
+            mask = self.group_ids == group
+            prior = self.log_prior[mask].softmax(0)
+            learning = (self.progress[mask] / self.temperature + anneal * self.log_prior[mask]).softmax(0)
+            probabilities[mask] = (
+                (1 - self.exploration - self.rehearsal) * learning
+                + self.rehearsal * prior
+                + self.exploration / mask.sum()
+            ) / len(self.groups)
+        return probabilities
+
+    def sample(self, count):
+        return torch.multinomial(self.probabilities(), count, replacement=True)
+
+    def update(self, task_ids, scores, survived):
+        if task_ids.numel() == 0:
+            return
+        if not torch.isfinite(scores).all() or not ((scores >= 0) & (scores <= 1)).all():
+            raise ValueError("과제 점수는 유한한 [0, 1] 값이어야 합니다.")
+        counts = torch.bincount(task_ids, minlength=len(self.tasks)).to(self.score.dtype)
+        totals = torch.zeros_like(self.score).scatter_add_(0, task_ids, scores)
+        alive = torch.zeros_like(self.score).scatter_add_(0, task_ids, survived.float())
+        mask = counts > 0
+        first = mask & (self.count == 0)
+        seen = mask & ~first
+        mean = totals / counts.clamp_min(1)
+        updated = torch.lerp(self.score, mean, self.ema)
+        delta = updated - self.score
+        self.progress[seen] = torch.lerp(self.progress[seen], delta[seen], self.ema)
+        self.score[seen] = updated[seen]
+        self.score[first] = mean[first]
+        self.survival[mask] = torch.where(
+            first[mask],
+            alive[mask] / counts[mask],
+            torch.lerp(self.survival[mask], alive[mask] / counts[mask], self.ema),
+        )
+        self.count += counts
+
+    def state_dict(self):
+        return {
+            "signature": self.signature,
+            **{name: getattr(self, name).detach().cpu().clone() for name in ("count", "score", "progress", "survival")},
+        }
+
+    def validate_state_dict(self, state):
+        if not isinstance(state, dict) or state.get("signature") not in self.compatible_signatures:
+            raise ValueError("저장된 과제 공간/표본 배분 설정이 현재 v8과 다릅니다.")
+        for name in ("count", "score", "progress", "survival"):
+            value = state.get(name)
+            if (
+                not isinstance(value, torch.Tensor)
+                or value.shape != self.score.shape
+                or not torch.isfinite(value).all()
+            ):
+                raise ValueError(f"손상된 과제 상태: {name}")
+            low, high = (-1, 1) if name == "progress" else (0, math.inf if name == "count" else 1)
+            if not ((value >= low) & (value <= high)).all():
+                raise ValueError(f"과제 상태 범위 오류: {name}")
+
+    def load_state_dict(self, state):
+        self.validate_state_dict(state)
+        for name in ("count", "score", "progress", "survival"):
+            getattr(self, name).copy_(state[name].to(self.device))
+
+
+class CapabilityTaskSampler(TaskSampler):
+    """실패 횟수로 쉬운 prior를 없애지 않는, 명령 종류별 성능 기반 커리큘럼.
+
+    지형 비율은 task 개수와 무관하게 보장합니다. LP는 현재 허용 난도 안에서만
+    사용하며 승급은 계획된 전체 구간의 동시 추종/생존/지형 노출로 판정합니다.
+    """
+
+    def __init__(self, *args, capability_cfg, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.capability_cfg = capability_cfg
+        self.signature = hashlib.sha256(
+            json.dumps((self.signature, capability_cfg), sort_keys=True).encode()
+        ).hexdigest()
+        self.compatible_signatures = {self.signature}
+        size = len(self.groups)
+        self.speed_stage = torch.zeros(size, dtype=torch.long, device=self.device)
+        self.terrain_stage = torch.zeros_like(self.speed_stage)
+        self.capability_windows = torch.zeros(size, 4, 5, device=self.device)
+        self.regression_windows = torch.zeros(size, 4, dtype=torch.long, device=self.device)
+        self.table_terrain = torch.tensor([t.terrain for t in self.tasks], device=self.device)
+        self.table_level = torch.tensor([t.level for t in self.tasks], device=self.device)
+        last_bin = max(max(t.linear_bin, t.yaw_bin) for t in self.tasks)
+        self.frontier = torch.tensor(
+            [t.group == "stop" or max(t.linear_bin, t.yaw_bin) == last_bin for t in self.tasks], device=self.device
+        )
+
+    @property
+    def robustness_progress(self):
+        return self.speed_stage.float().mean() / self.capability_cfg["stages"]
+
+    def probabilities(self):
+        result = torch.zeros_like(self.score)
+        for group in range(len(self.groups)):
+            stage = self.terrain_stage[group]
+            maximum = self.capability_cfg["terrain_levels"][int(stage)]
+            progress = float(stage) / self.capability_cfg["stages"]
+            terrain_weights = [
+                a + progress * (b - a)
+                for a, b in zip(
+                    self.capability_cfg["initial_terrain_weights"],
+                    self.capability_cfg["final_terrain_weights"],
+                    strict=True,
+                )
+            ]
+            for terrain, weight in enumerate(terrain_weights):
+                mask = (self.group_ids == group) & (self.table_terrain == terrain) & (self.table_level <= maximum)
+                prior = self.log_prior[mask].softmax(0)
+                learning = (self.progress[mask] / self.temperature + self.log_prior[mask]).softmax(0)
+                result[mask] = (
+                    weight
+                    / len(self.groups)
+                    * (
+                        (1 - self.exploration - self.rehearsal) * learning
+                        + self.rehearsal * prior
+                        + self.exploration / mask.sum()
+                    )
+                )
+        return result
+
+    def update_capabilities(self, task_ids, tracking, survived, exposed, gait, stages):
+        groups = self.group_ids[task_ids]
+        terrains = self.table_terrain[task_ids]
+        for group in range(len(self.groups)):
+            current = (groups == group) & (stages[:, 0] == self.speed_stage[group])
+            current &= stages[:, 1] == self.terrain_stage[group]
+            frontier_level = self.capability_cfg["terrain_levels"][int(self.terrain_stage[group])]
+            for terrain in range(4):
+                mask = current & (terrains == terrain)
+                if terrain == 0:
+                    mask &= self.frontier[task_ids]
+                else:
+                    mask &= self.table_level[task_ids] == frontier_level
+                    # 조기 낙상도 강등 판정에 포함합니다. 노출 없는 생존은 승급에 쓰지 않습니다.
+                    mask &= (exposed >= self.capability_cfg["exposure"]) | ~survived
+                if not mask.any():
+                    continue
+                values = torch.stack((tracking[mask], survived[mask].float(), exposed[mask], gait[mask]), 1)
+                window = self.capability_windows[group, terrain]
+                window[0] += mask.sum()
+                window[1:] += values.sum(0)
+            windows = self.capability_windows[group]
+            for axis in (0, 1):
+                selection = slice(0, 1) if axis == 0 else slice(1, 4)
+                selected = windows[selection]
+                if not (selected[:, 0] >= self.capability_cfg["minimum_episodes"]).all():
+                    continue
+                rates = selected[:, 1:] / selected[:, :1]
+                ready = (rates[:, 0] >= self.capability_cfg["tracking"]).all()
+                ready &= (rates[:, 1] >= self.capability_cfg["survival"]).all()
+                ready &= (rates[:, 3] >= self.capability_cfg["gait"]).all()
+                if axis == 1:
+                    ready &= (rates[:, 2] >= self.capability_cfg["exposure"]).all()
+                bad = (rates[:, 1] < self.capability_cfg["retreat_survival"]) | (
+                    rates[:, 0] < self.capability_cfg["retreat_tracking"]
+                )
+                previous = self.regression_windows[group, selection]
+                self.regression_windows[group, selection] = torch.where(bad, previous + 1, 0)
+                current_stage = self.speed_stage if axis == 0 else self.terrain_stage
+                ceiling = self.capability_cfg["stages"] if axis == 0 else int(self.speed_stage[group])
+                changed = False
+                if ready and current_stage[group] < ceiling:
+                    current_stage[group] += 1
+                    changed = True
+                elif (
+                    self.regression_windows[group, selection] >= self.capability_cfg["retreat_windows"]
+                ).any() and current_stage[group] > 0:
+                    current_stage[group] -= 1
+                    changed = True
+                selected.zero_()
+                if changed:
+                    # 상한이 바뀐 과제는 새 구간에서 성적을 다시 모읍니다.
+                    mask = self.group_ids == group
+                    for buffer in (self.score, self.progress, self.count, self.survival):
+                        buffer[mask] = 0
+                    self.regression_windows[group] = 0
+                    windows.zero_()
+                    self.terrain_stage[group] = min(self.terrain_stage[group], self.speed_stage[group])
+                    break
+
+    def state_dict(self):
+        return super().state_dict() | {
+            name: getattr(self, name).detach().cpu().clone()
+            for name in ("speed_stage", "terrain_stage", "capability_windows", "regression_windows")
+        }
+
+    def validate_state_dict(self, state):
+        super().validate_state_dict(state)
+        for name in ("speed_stage", "terrain_stage", "capability_windows", "regression_windows"):
+            value, actual = state.get(name), getattr(self, name)
+            if not isinstance(value, torch.Tensor) or value.shape != actual.shape or not torch.isfinite(value).all():
+                raise ValueError(f"손상된 capability 상태: {name}")
+            if value.dtype != actual.dtype or (value < 0).any():
+                raise ValueError(f"잘못된 capability 상태: {name}")
+        if (state["speed_stage"] > self.capability_cfg["stages"]).any() or (
+            state["terrain_stage"] > state["speed_stage"]
+        ).any():
+            raise ValueError("속도/지형 승급 범위를 벗어난 상태입니다.")
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        for name in ("speed_stage", "terrain_stage", "capability_windows", "regression_windows"):
+            getattr(self, name).copy_(state[name].to(self.device))
+
+
+class TransitionTaskSampler(CapabilityTaskSampler):
+    """속도 숙달도가 전환 난도의 상한이며 실제 전환 성적으로 별도 승급합니다."""
+
+    def __init__(self, *args, transition_cfg, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.transition_cfg = transition_cfg
+        self.signature = hashlib.sha256(
+            json.dumps((self.signature, transition_cfg), sort_keys=True).encode()
+        ).hexdigest()
+        self.compatible_signatures = {self.signature}
+        self.transition_stage = torch.zeros_like(self.speed_stage)
+        self.transition_windows = torch.zeros(len(self.groups), 4, device=self.device)
+        self.transition_bad_windows = torch.zeros_like(self.speed_stage)
+
+    def update_capabilities(self, *args, **kwargs):
+        before = torch.stack((self.speed_stage, self.terrain_stage), 1).clone()
+        super().update_capabilities(*args, **kwargs)
+        changed = (before != torch.stack((self.speed_stage, self.terrain_stage), 1)).any(1)
+        self.transition_stage.copy_(torch.minimum(self.transition_stage, self.speed_stage))
+        self.transition_windows[changed] = 0
+        self.transition_bad_windows[changed] = 0
+
+    def update_transitions(self, task_ids, tracking, survived, gait, stages, transition_stages, crossed):
+        groups = self.group_ids[task_ids]
+        current = (stages[:, 0] == self.speed_stage[groups]) & (stages[:, 1] == self.terrain_stage[groups])
+        current &= transition_stages == self.transition_stage[groups]
+        # 다른 종류 전환을 열었어도 실제 가능한 상대가 없었던 표본으로 통과시키지 않습니다.
+        current &= (transition_stages < 2) | crossed | ~survived
+        for group in range(len(self.groups)):
+            mask = current & (groups == group)
+            if not mask.any() or self.groups[group] == "stop":
+                continue
+            window = self.transition_windows[group]
+            window += torch.stack((mask.sum(), tracking[mask].sum(), survived[mask].float().sum(), gait[mask].sum()))
+            if window[0] < self.transition_cfg["minimum_episodes"]:
+                continue
+            track, alive, quality = window[1:] / window[0]
+            ready = (
+                (track >= self.transition_cfg["tracking"])
+                & (alive >= self.transition_cfg["survival"])
+                & (quality >= self.transition_cfg["gait"])
+            )
+            bad = (track < self.transition_cfg["retreat_tracking"]) | (alive < self.transition_cfg["retreat_survival"])
+            self.transition_bad_windows[group] = torch.where(bad, self.transition_bad_windows[group] + 1, 0)
+            if ready and self.transition_stage[group] < self.speed_stage[group]:
+                self.transition_stage[group] += 1
+                self.transition_bad_windows[group] = 0
+            elif self.transition_bad_windows[group] >= self.transition_cfg["retreat_windows"]:
+                self.transition_stage[group] = (self.transition_stage[group] - 1).clamp_min(0)
+                self.transition_bad_windows[group] = 0
+            window.zero_()
+
+    def state_dict(self):
+        return super().state_dict() | {
+            name: getattr(self, name).detach().cpu().clone()
+            for name in ("transition_stage", "transition_windows", "transition_bad_windows")
+        }
+
+    def validate_state_dict(self, state):
+        super().validate_state_dict(state)
+        for name in ("transition_stage", "transition_windows", "transition_bad_windows"):
+            value, actual = state.get(name), getattr(self, name)
+            if (
+                not isinstance(value, torch.Tensor)
+                or value.shape != actual.shape
+                or value.dtype != actual.dtype
+                or not torch.isfinite(value).all()
+                or (value < 0).any()
+            ):
+                raise ValueError(f"잘못된 전환 커리큘럼 상태: {name}")
+        if (state["transition_stage"] > state["speed_stage"]).any():
+            raise ValueError("전환 난도가 속도 숙달도를 초과한 상태입니다.")
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        for name in ("transition_stage", "transition_windows", "transition_bad_windows"):
+            getattr(self, name).copy_(state[name].to(self.device))

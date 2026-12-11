@@ -1,0 +1,574 @@
+"""정해진 명령·평면 경사에서 저장된 S10 정책을 정량 평가합니다. 학습하지 않습니다."""
+
+import argparse
+import hashlib
+import json
+import math
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+
+import gymnasium as gym
+import numpy as np
+import torch
+import trimesh
+
+from isaaclab.app import add_launcher_args, launch_simulation
+from isaaclab.managers import CurriculumTermCfg, EventTermCfg
+from isaaclab.terrains import MeshPlaneTerrainCfg
+from isaaclab.utils import configclass
+from isaaclab.utils.math import quat_apply, quat_apply_inverse
+
+from isaaclab_rl.rsl_rl import (
+    RslRlVecEnvWrapper,
+    check_rsl_rl_version,
+    handle_deprecated_rsl_rl_cfg,
+)
+
+from isaaclab_tasks.utils import resolve_task_config
+
+import s10_locomotion.tasks  # noqa: F401
+from s10_locomotion.playback import validate_checkpoint_revision
+from s10_locomotion.tasks.locomotion.config.s10.stage1.commands import (
+    Stage1VelocityCommand,
+    Stage1VelocityCommandCfg,
+    trot_reference,
+)
+from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import (
+    planar_velocity,
+    roll_pitch,
+    wheel_ground,
+    yaw_velocity,
+)
+from s10_locomotion.training import create_playback_runner
+from s10_locomotion.validation.training_guard import active_training
+
+
+def inclined_floor(difficulty, cfg):
+    angle = math.radians(cfg.angle_degrees)
+    sx, sy = cfg.size
+    mesh = trimesh.creation.box(extents=(sx / math.cos(angle), sy, 0.2))
+    mesh.apply_transform(trimesh.transformations.rotation_matrix(-angle, (0, 1, 0)))
+    mesh.apply_translation((sx / 2, sy / 2, -0.1 / math.cos(angle)))
+    return [mesh], np.array((sx / 2, sy / 2, 0.0))
+
+
+@configclass
+class InclineCfg(MeshPlaneTerrainCfg):
+    function = inclined_floor
+    angle_degrees: float = 0.0
+
+
+class EvaluationVelocityCommand(Stage1VelocityCommand):
+    def _resample_command(self, env_ids):
+        self.is_heading_env[env_ids] = False
+
+    def _update_command(self):
+        if not hasattr(self, "evaluation_targets"):
+            self.evaluation_targets = torch.tensor(self.cfg.evaluation_targets, device=self.device)
+        t = self._env.common_step_counter * self._env.step_dt
+        if t < 2:
+            factor, age = 0.0, t
+        elif t < 12:
+            factor, age = min((t - 2) / 0.3, 1.0), t - 2
+        else:
+            factor, age = max(1 - (t - 12) / 0.3, 0.0), t - 12
+        self.vel_command_b[:] = self.evaluation_targets * factor
+        self.target[:] = self.vel_command_b
+        self.segment_age.fill_(age)
+        self._advance_gait()
+
+
+@configclass
+class EvaluationCommandCfg(Stage1VelocityCommandCfg):
+    class_type: type = EvaluationVelocityCommand
+    evaluation_targets: tuple = ()
+
+
+def cases_for(walking, repeats=2, fast=False):
+    if fast and walking:
+        raise ValueError("고속 명령 묶음은 Drive 전용입니다.")
+    yaw = 0.3 if walking else 0.4
+    specs = [
+        ("stop", (0, 0, 0)),
+        ("forward_slow", (0.1, 0, 0)),
+        ("forward", (0.3, 0, 0)),
+        ("backward", (-0.3, 0, 0)),
+        ("left_turn", (0, 0, yaw)),
+        ("right_turn", (0, 0, -yaw)),
+    ]
+    specs += (
+        [("left_side", (0, 0.1, 0)), ("right_side", (0, -0.1, 0))]
+        if walking
+        else [("forward_left", (0.3, 0, yaw)), ("forward_right", (0.3, 0, -yaw))]
+    )
+    if fast:
+        specs = [
+            ("forward", (0.3, 0, 0)),
+            ("forward_08", (0.8, 0, 0)),
+            ("forward_12", (1.2, 0, 0)),
+            ("backward_12", (-1.2, 0, 0)),
+            ("fast_left", (0.8, 0, 0.4)),
+            ("fast_right", (0.8, 0, -0.4)),
+        ]
+    return [dict(angle=a, name=n, command=c, repeat=r) for a in (0, 3, 5, 8) for n, c in specs for r in range(repeats)]
+
+
+def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stage1_gate=False):
+    cfg.seed = seed
+    cfg.scene.num_envs = len(cases)
+    cfg.episode_length_s = 60
+    generator = cfg.scene.terrain.terrain_generator
+    if cfg.stage1_revision == 10 and not stage1_gate:
+        from isaaclab.terrains import TerrainGenerator, TerrainGeneratorCfg
+
+        from s10_locomotion.tasks.locomotion.config.s10.stage1.events import TerrainSafeRootReset
+
+        # 별도 평면 경사 평가는 높이장 지형이 아니므로 기존 평면 경사 리셋을 선택합니다.
+        generator = TerrainGeneratorCfg(
+            **{key: value for key, value in vars(generator).items() if key in vars(TerrainGeneratorCfg())}
+        )
+        generator.class_type = TerrainGenerator
+        cfg.scene.terrain.terrain_generator = generator
+        cfg.events.randomize_reset_base.func = TerrainSafeRootReset
+        cfg.events.randomize_reset_base.params = {
+            key: value
+            for key, value in cfg.events.randomize_reset_base.params.items()
+            if key in {"pose_range", "velocity_range"}
+        }
+    generator.size = (48.0 if fast else 24.0, 8.0)
+    generator.num_rows, generator.num_cols = 1, len(cases)
+    generator.border_width, generator.seed, generator.use_cache = 0, seed, False
+    generator.sub_terrains = {
+        ("flat" if angle == 0 else f"slope_{angle}"): InclineCfg(proportion=0.25, angle_degrees=angle)
+        for angle in (0, 3, 5, 8)
+    }
+    if stage1_gate:
+        from s10_locomotion.stage1_gate import terrain_columns
+        from s10_locomotion.tasks.locomotion.config.s10.stage1.terrains import LowRoughTerrainCfg
+
+        variants, _ = terrain_columns(cases)
+        generator.size = (40.0, 16.0)
+        generator.num_cols = len(variants)
+        generator.sub_terrains = {
+            f"case_{i}": (
+                LowRoughTerrainCfg(
+                    proportion=1 / len(variants),
+                    amplitude_range=(amplitude, amplitude),
+                    noise_range=(-amplitude, amplitude),
+                    noise_step=0.001,
+                    downsampled_scale=0.20,
+                    border_width=0.25,
+                )
+                if terrain == "low_rough"
+                else InclineCfg(proportion=1 / len(variants), angle_degrees=angle)
+            )
+            for i, (terrain, angle, amplitude) in enumerate(variants)
+        }
+        if cfg.stage1_revision in (9, 10):
+            from isaaclab.terrains import HfPyramidSlopedTerrainCfg
+
+            generator.size = (40.0, 40.0)  # 학습과 같은 정사각형 경사 프로필을 사용합니다.
+            for i, (terrain, angle, _) in enumerate(variants):
+                if terrain == "slope":
+                    gradient = math.tan(math.radians(abs(angle)))
+                    generator.sub_terrains[f"case_{i}"] = HfPyramidSlopedTerrainCfg(
+                        proportion=1 / len(variants),
+                        slope_range=(gradient, gradient),
+                        inverted=angle < 0,
+                        platform_width=2.0,
+                        border_width=0.25,
+                    )
+            if cfg.stage1_revision == 9:
+                cfg.events.randomize_reset_base.params["slope_start_probability"] = 1.0
+            else:
+                from s10_locomotion.tasks.locomotion.config.s10.stage1.terrains import RepeatedPyramidTerrainCfg
+
+                for i, (terrain, _angle, _) in enumerate(variants):
+                    if terrain == "slope":
+                        previous = generator.sub_terrains[f"case_{i}"]
+                        generator.sub_terrains[f"case_{i}"] = RepeatedPyramidTerrainCfg(
+                            proportion=previous.proportion,
+                            slope_range=previous.slope_range,
+                            inverted=previous.inverted,
+                            platform_width=2.0,
+                            cell_size=8.0,
+                            border_width=0.0,
+                        )
+                    elif terrain == "flat":
+                        generator.sub_terrains[f"case_{i}"] = MeshPlaneTerrainCfg(proportion=1 / len(variants))
+                # 40m 지도 중앙(8m 셀의 정상)에서 -X로 2m: +X 방향의 실제 경사면입니다.
+                cfg.events.randomize_reset_base.params["fixed_xy"] = (-2.0, 0.0)
+    cfg.scene.terrain.max_init_terrain_level = 0
+    cfg.scene.terrain.physics_material.static_friction = 1.0
+    cfg.scene.terrain.physics_material.dynamic_friction = 1.0
+    cfg.curriculum.forward_speed = None
+    if stage1_gate:
+        from s10_locomotion.stage1_gate import assign_evaluation_terrain, terrain_columns
+
+        cfg.curriculum.forward_speed = CurriculumTermCfg(
+            func=assign_evaluation_terrain, params={"columns": tuple(terrain_columns(cases)[1])}
+        )
+    command = EvaluationCommandCfg()
+    for name, value in vars(cfg.commands.base_velocity).items():
+        if name != "class_type":
+            setattr(command, name, value)
+    command.evaluation_targets = tuple(tuple(c["command"]) for c in cases)
+    command.curriculum_enabled = False
+    command.resampling_time_range = (1000.0, 1000.0)
+    cfg.commands.base_velocity = command
+    cfg.observations.policy.enable_corruption = False
+    cfg.events.randomize_push_robot = None
+    cfg.events.randomize_reset_base.params["pose_range"] = {
+        axis: (0.0, 0.0) for axis in ("x", "y", "roll", "pitch", "yaw")
+    }
+    if not randomized:
+        cfg.scene.terrain.physics_material.restitution = 0.0
+        for name, term in list(vars(cfg.events).items()):
+            if isinstance(term, EventTermCfg) and term.mode == "startup" and name != "randomize_rigid_body_material":
+                setattr(cfg.events, name, None)
+        cfg.events.randomize_rigid_body_material.params.update(
+            static_friction_range=(0.8, 0.8), dynamic_friction_range=(0.8, 0.8), restitution_range=(0, 0)
+        )
+        cfg.events.randomize_actuator_gains = None
+        cfg.events.randomize_reset_joints.params["position_range"] = (0, 0)
+        for actuator in cfg.scene.robot.actuators.values():
+            actuator.motor_strength = actuator.PD_random_range = (1, 1)
+            actuator.pos_bias_range = (0, 0)
+            actuator.min_delay = actuator.max_delay = 0
+            actuator.t_n_vel_range = (0.35, 0.35)
+    elif cfg.stage1_revision in (9, 10):
+        # 평가 시작 시에는 아직 체크포인트의 진행도가 복원되지 않았습니다.
+        # randomized 평가는 명시적으로 최종 모터 랜덤화 범위를 사용합니다.
+        params = cfg.events.randomize_actuator_gains.params
+        for key in tuple(params):
+            if key.startswith("initial_"):
+                params[key] = params[key.replace("initial_", "final_")]
+
+
+def summarize(cases, arrays, yaw_floor=0.10, support_metrics=False):
+    """전체 예정 구간을 분모로 평가합니다. 첫 실패 이후 재시작 샘플은 성공으로 세지 않습니다."""
+    result = []
+    times = arrays["time"]
+    for i, case in enumerate(cases):
+        failed = arrays["done"][:, i].astype(bool)
+        valid = np.cumsum(failed) == 0
+        row = dict(case)
+        row["first_reset_s"] = float(times[np.where(failed)[0][0]]) if failed.any() else None
+        for phase, window in (("motion", (times >= 4) & (times < 12)), ("braking", times >= 13)):
+            mask = window & valid
+            scores = {
+                "scheduled_samples": int(window.sum()),
+                "valid_samples": int(mask.sum()),
+                "tracking_fraction": 0.0,
+                "quiet_fraction": 0.0,
+            }
+            if mask.any():
+                vel, cmd = arrays["velocity"][mask, i], arrays["command"][mask, i]
+                error = np.linalg.norm(vel[:, :2] - cmd[:, :2], axis=-1)
+                yaw_error = np.abs(vel[:, 2] - cmd[:, 2])
+                good = error <= np.maximum(0.05, 0.2 * np.linalg.norm(cmd[:, :2], axis=-1))
+                good &= yaw_error <= np.maximum(yaw_floor, 0.2 * np.abs(cmd[:, 2]))
+                quiet = (np.linalg.norm(vel[:, :2], axis=-1) <= 0.02) & (np.abs(vel[:, 2]) <= 0.05)
+                quiet &= np.abs(arrays["wheel_speed"][mask, i]).max(axis=-1) * 0.081 <= 0.02
+                contact = arrays["contact"][mask, i]
+                scores.update(
+                    tracking_fraction=float(good.sum() / window.sum()),
+                    quiet_fraction=float(quiet.sum() / window.sum()),
+                    velocity_mean=vel.mean(0).tolist(),
+                    velocity_std=vel.std(0).tolist(),
+                    linear_error_mean=float(error.mean()),
+                    yaw_error_mean=float(yaw_error.mean()),
+                    front_rear_width_mean=arrays["width"][mask, i].mean(0).tolist(),
+                    hipx_abs_mean=float(np.abs(arrays["q"][mask, i][:, [0, 3, 6, 9]]).mean()),
+                    contact_slip_mean=float(arrays["contact_slip"][mask, i][contact].mean()) if contact.any() else None,
+                    wheel_torque_abs_p95=float(np.quantile(np.abs(arrays["torque"][mask, i, 12:]), 0.95)),
+                    gait_contact_match=float((contact == arrays["expected_contact"][mask, i]).mean()),
+                )
+                if support_metrics:
+                    supported = contact.all(axis=-1)
+                    supported &= np.abs(arrays["angles"][mask, i]).max(axis=-1) <= 25.0
+                    supported &= np.abs(arrays["qd"][mask, i, :12]).max(axis=-1) <= 1.0
+                    supported &= np.linalg.norm(vel[:, :2], axis=-1) <= 0.15
+                    supported &= np.abs(vel[:, 2]) <= 0.10
+                    if "adaptive_support" in arrays:
+                        supported = arrays["adaptive_support"][mask, i].astype(bool)
+                        scores["support_quality_mean"] = float(arrays["support_quality"][mask, i].mean())
+                        scores["support_ratio_p95"] = np.quantile(
+                            arrays["support_ratios"][mask, i], 0.95, axis=0
+                        ).tolist()
+                    scores["support_fraction"] = float(supported.sum() / window.sum())
+                    if "ground_span" in arrays:
+                        exposed = arrays["ground_span"][mask, i] > 0.002
+                        scores["terrain_exposure_fraction"] = float(exposed.sum() / window.sum())
+                expected = arrays["expected_contact"][mask, i].astype(bool)
+                swing = ~expected
+                scores["swing_lift_fraction_each"] = ((swing & ~contact).sum(0) / np.maximum(1, swing.sum(0))).tolist()
+                scores["contact_wheel_speed_mean"] = float(
+                    (np.abs(arrays["wheel_speed"][mask, i]) * contact).sum() * 0.081 / max(1, contact.sum())
+                )
+                if "velocity_estimate_b" in arrays:
+                    # 두 값 모두 action 직전의 동일 관측 시점에서 기록합니다.
+                    estimate = arrays["velocity_estimate_b"][mask, i]
+                    truth = arrays["velocity_true_b_before_action"][mask, i]
+                    estimation_error = estimate - truth
+                    scores["velocity_estimator"] = {
+                        "rmse_xyz": np.sqrt(np.mean(estimation_error**2, axis=0)).tolist(),
+                        "bias_xyz": estimation_error.mean(axis=0).tolist(),
+                    }
+            row[phase] = scores
+        result.append(row)
+    return result
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--task",
+        required=True,
+        choices=[
+            f"Research-S10-{stage}-{mode}" for stage in ("Stage1", "Stage1V6", "Stage1V7") for mode in ("Drive", "Walk")
+        ]
+        + [f"Research-S10-Stage1V7-{mode}-Oracle" for mode in ("Drive", "Walk")]
+        + [
+            f"Research-S10-Stage1V{revision}-{mode}-{role}"
+            for revision in (8, 9, 10)
+            for mode in ("Drive", "Walk")
+            for role in ("Teacher", "Student")
+        ],
+    )
+    parser.add_argument("--checkpoint", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--repeats", type=int, default=None)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--randomized", action="store_true")
+    parser.add_argument("--fast", action="store_true")
+    parser.add_argument("--stage1-gate", action="store_true", help="v8의 고정 명령·요철·양방향 경사 완료 평가")
+    add_launcher_args(parser)
+    args = parser.parse_args(argv)
+    if args.repeats is None:
+        args.repeats = 3 if args.stage1_gate else 2
+    if args.repeats < 1 or args.output.exists():
+        parser.error("repeats는 양수여야 하며 output은 새 경로여야 합니다.")
+    if active_training():
+        parser.error("학습이 실행 중이므로 평가를 시작하지 않습니다.")
+    args.visualizer, args.video, args.video_length, args.real_time = ["none"], False, None, False
+    cfg, agent = resolve_task_config(args.task, "rsl_rl_cfg_entry_point", play_mode=True, overrides=())
+    validate_checkpoint_revision(args.checkpoint, cfg)
+    if args.stage1_gate:
+        from s10_locomotion.stage1_gate import gate_cases
+
+        if cfg.stage1_revision not in (8, 9, 10) or args.fast or args.repeats < 3:
+            parser.error("--stage1-gate는 v8/v9/v10, repeats>=3, --fast 없는 고정 평가입니다.")
+        cases = gate_cases(cfg.commands.base_velocity.walking, args.repeats)
+    else:
+        cases = cases_for(cfg.commands.base_velocity.walking, args.repeats, args.fast)
+    configure_evaluation(cfg, cases, args.randomized, args.seed, args.fast, args.stage1_gate)
+    agent = handle_deprecated_rsl_rl_cfg(agent, check_rsl_rl_version())
+    agent.algorithm.symmetry_cfg = None
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    metadata = dict(
+        task=args.task,
+        revision=cfg.stage1_revision,
+        velocity_source=getattr(cfg, "velocity_source", "none"),
+        checkpoint=str(args.checkpoint.resolve()),
+        checkpoint_sha256=hashlib.sha256(args.checkpoint.read_bytes()).hexdigest(),
+        seed=args.seed,
+        randomized=args.randomized,
+        cases=cases,
+        status="started",
+        dt=0.02,
+        created_at=datetime.now(UTC).isoformat(),
+        conditions="uniform slopes; world-level initial body; 2s settle + 10s command + 4s stop; no noise/push",
+        source_sha256={
+            str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path(__file__).parent.rglob("*.py"))
+        },
+    )
+    if args.stage1_gate:
+        metadata["conditions"] = (
+            "v8 gate: flat/5-30mm rough/slopes +/-3,8,15deg; full command matrix; "
+            "2s settle + 10s command + 4s stop; no observation noise/push; "
+            + ("randomized dynamics" if args.randomized else "nominal dynamics")
+        )
+        if cfg.stage1_revision in (9, 10):
+            metadata["conditions"] = metadata["conditions"].replace(
+                "v8 gate:", f"v{cfg.stage1_revision} gate: pyramid slope starts;"
+            )
+            metadata["conditions"] += (
+                "; slope support recovery replaces strict slope braking; slope angles are generator parameters"
+            )
+    (output / "environment.json").write_text(json.dumps(cfg.to_dict(), indent=2, default=str))
+    (output / "metadata.json").write_text(json.dumps(metadata, indent=2))
+    started = time.monotonic()
+    try:
+        with launch_simulation(cfg, args):
+            env = gym.make(args.task, cfg=cfg)
+            try:
+                wrapped = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
+                base = env.unwrapped
+                runner = create_playback_runner(wrapped, agent)
+                runner.load(str(args.checkpoint.resolve()), map_location=wrapped.device)
+                policy = runner.get_inference_policy(device=wrapped.device)
+                term, robot = base.command_manager.get_term("base_velocity"), base.scene["robot"]
+                device, count = base.device, len(cases)
+                theta = torch.tensor([c["angle"] for c in cases], device=device) * math.pi / 180
+                normal = torch.stack((-torch.sin(theta), torch.zeros_like(theta), torch.cos(theta)), dim=-1)
+                if args.stage1_gate:
+                    from s10_locomotion.stage1_gate import terrain_columns
+
+                    expected_types = torch.tensor(terrain_columns(cases)[1], device=device)
+                else:
+                    expected_types = torch.arange(count, device=device)
+                assert torch.equal(base.scene.terrain.terrain_types, expected_types)
+                term.phase[:] = torch.tensor([0.5 * (c["repeat"] % 2) for c in cases], device=device)
+                base.obs_buf = base.observation_manager.compute()
+                obs, rows = wrapped.get_observations(), {}
+
+                def record(name, value):
+                    rows.setdefault(name, []).append(value.detach().cpu().numpy().copy())
+
+                with torch.inference_mode():
+                    for step in range(round(16 / base.step_dt)):
+                        cmd = term.command.clone()
+                        expected, target_height = trot_reference(
+                            term.phase, term.gait_amplitude, term.cfg.duty_factor, term.cfg.foot_clearance
+                        )
+                        action = policy(obs)
+                        if hasattr(policy, "estimate_velocity"):
+                            record("velocity_estimate_b", policy.estimate_velocity(obs))
+                            record("velocity_true_b_before_action", obs["velocity_target"])
+                        obs, _, dones, _ = wrapped.step(action)
+                        policy.reset(dones)
+                        d = robot.data
+                        pos, quat = (
+                            d.body_link_pos_w.torch[:, term.wheel_ids],
+                            d.body_link_quat_w.torch[:, term.wheel_ids],
+                        )
+                        axis = quat_apply(
+                            quat.reshape(-1, 4), quat.new_tensor([0, -1, 0]).expand(count * 4, 3)
+                        ).reshape(count, 4, 3)
+                        wheel_normal = normal[:, None].expand(-1, 4, -1).clone()
+                        if cfg.stage1_revision in (9, 10) and args.stage1_gate:
+                            from s10_locomotion.tasks.locomotion.config.s10.stage1.events import pyramid_height_offset
+
+                            configs = list(base.scene.terrain.cfg.terrain_generator.sub_terrains.values())
+                            for column, terrain_cfg in enumerate(configs):
+                                if not hasattr(terrain_cfg, "slope_range"):
+                                    continue
+                                selected = base.scene.terrain.terrain_types == column
+                                local_xy = pos[selected, :, :2] - base.scene.env_origins[selected, None, :2]
+                                h = base.scene.env_origins[selected, None, 2]
+                                derivatives = []
+                                for offset in ((0.05, 0), (0, 0.05)):
+                                    delta = local_xy.new_tensor(offset)
+                                    derivatives.append(
+                                        (
+                                            pyramid_height_offset(local_xy + delta, h, terrain_cfg)
+                                            - pyramid_height_offset(local_xy - delta, h, terrain_cfg)
+                                        )
+                                        / 0.1
+                                    )
+                                normals = torch.stack(
+                                    (-derivatives[0], -derivatives[1], torch.ones_like(h).expand_as(derivatives[0])), -1
+                                )
+                                wheel_normal[selected] = normals / normals.norm(dim=-1, keepdim=True)
+                        projected = wheel_normal - axis * (axis * wheel_normal).sum(-1, keepdim=True)
+                        radius = -0.081 * projected / projected.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+                        angular = d.body_ang_vel_w.torch[:, term.wheel_ids]
+                        linear = d.body_link_lin_vel_w.torch[:, term.wheel_ids]
+                        point = linear + torch.linalg.cross(angular, radius)
+                        slip = point - wheel_normal * (point * wheel_normal).sum(-1, keepdim=True)
+                        relative = pos - d.root_link_pos_w.torch[:, None]
+                        root_quat = d.root_link_quat_w.torch[:, None].expand(-1, 4, -1)
+                        local = quat_apply_inverse(root_quat.reshape(-1, 4), relative.reshape(-1, 3)).reshape(
+                            count, 4, 3
+                        )
+                        forces = base.scene["contact_forces"].data.net_forces_w_history.torch[:, :, term.contact_ids]
+                        for name, value in {
+                            "action": action,
+                            "command": cmd,
+                            "done": dones,
+                            "velocity": torch.cat((planar_velocity(d), yaw_velocity(d)[:, None]), -1),
+                            "q": d.joint_pos.torch[:, term.leg_ids + term.wheel_joint_ids],
+                            "qd": d.joint_vel.torch[:, term.leg_ids + term.wheel_joint_ids],
+                            "wheel_speed": d.joint_vel.torch[:, term.wheel_joint_ids],
+                            "wheel_target": robot.actuators.target_command.velocity.torch[:, term.wheel_joint_ids],
+                            "torque": robot.actuators.applied_effort.torch[:, term.leg_ids + term.wheel_joint_ids],
+                            "root_position": d.root_link_pos_w.torch,
+                            "root_quaternion": d.root_link_quat_w.torch,
+                            "wheel_position": pos,
+                            "wheel_axis": axis,
+                            "wheel_linear_velocity": linear,
+                            "wheel_angular_velocity": angular,
+                            "contact_force": forces[:, -1],
+                            "contact_slip": slip.norm(dim=-1),
+                            "contact": forces.norm(dim=-1).amax(dim=1) > 3,
+                            "expected_contact": expected,
+                            "swing_target": target_height,
+                            "clearance": ((pos - base.scene.env_origins[:, None]) * normal[:, None]).sum(-1) - 0.081,
+                            "width": torch.stack(
+                                (local[:, 0, 1] - local[:, 1, 1], local[:, 2, 1] - local[:, 3, 1]), -1
+                            ),
+                            "angles": roll_pitch(d) * 180 / math.pi,
+                        }.items():
+                            record(name, value)
+                        if cfg.stage1_revision in (9, 10):
+                            ground = wheel_ground(base, term.wheel_ids)
+                            record("ground_span", ground.amax(1) - ground.amin(1))
+                        if getattr(term.cfg, "support_profile", None):
+                            from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import adaptive_support_state
+
+                            support = adaptive_support_state(base, ground=ground)
+                            record("adaptive_support", support["supported"])
+                            record("support_quality", support["quality"])
+                            record("support_ratios", support["ratios"])
+                        if (step + 1) % 100 == 0:
+                            print(f"Evaluation {step + 1}/800, elapsed={time.monotonic() - started:.1f}s", flush=True)
+                arrays = {k: np.stack(v) for k, v in rows.items()}
+                arrays["time"] = (np.arange(len(arrays["done"])) + 1) * base.step_dt
+                if "velocity_estimate_b" in arrays:
+                    arrays["estimation_time"] = np.arange(len(arrays["done"])) * base.step_dt
+                if not all(np.isfinite(v).all() for v in arrays.values()):
+                    raise RuntimeError("측정에 NaN/Inf가 있습니다.")
+                np.savez_compressed(output / "trace.npz", **arrays)
+                summary = summarize(
+                    cases,
+                    arrays,
+                    yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10) else 0.10,
+                    support_metrics=cfg.stage1_revision in (9, 10),
+                )
+                (output / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False))
+                if args.stage1_gate:
+                    from s10_locomotion.stage1_gate import assess_gate
+
+                    if cfg.stage1_revision in (9, 10):
+                        from s10_locomotion.stage1_gate import assess_capability_gate
+
+                        assess_gate = assess_capability_gate
+                    gate = assess_gate(
+                        summary,
+                        metadata["checkpoint_sha256"],
+                        cfg.commands.base_velocity.walking,
+                        cfg.learning_role,
+                        args.randomized,
+                        **({"revision": cfg.stage1_revision} if cfg.stage1_revision in (9, 10) else {}),
+                    )
+                    (output / "gate.json").write_text(json.dumps(gate, indent=2, allow_nan=False))
+                    print(
+                        f"Stage1 gate: {'PASS' if gate['passed'] else 'FAIL'} "
+                        f"({sum(c['passed'] for c in gate['cases'])}/{len(gate['cases'])} conditions)"
+                    )
+                metadata.update(
+                    status="completed",
+                    elapsed_seconds=time.monotonic() - started,
+                    total_resets=int(arrays["done"].sum()),
+                )
+            finally:
+                env.close()
+    except BaseException as error:
+        metadata.update(status="failed", error=str(error))
+        raise
+    finally:
+        (output / "metadata.json").write_text(json.dumps(metadata, indent=2))
+    print(f"Completed: {output}")

@@ -1,0 +1,84 @@
+{
+  "repository": "https://github.com/DeepRoboticsLab/rl_training",
+  "commit": "b34435f8f6d56d2e1753169d031eae6b10b900fc",
+  "files": {
+    "actuator/PDActuator.py": {
+      "source": "source/rl_training/rl_training/actuator/PDActuator.py",
+      "upstream_sha256": "d13f5b4865e510403452b77e83ad052f4d47a39617dafa3b8c9e4006f14e6fe3"
+    },
+    "tasks/locomotion/velocity_env_cfg.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/velocity_env_cfg.py",
+      "upstream_sha256": "20c8ac39e27d5cfc61cf079a9f822b64422267b7de5100629aa463402b2455cb"
+    },
+    "tasks/locomotion/mdp/__init__.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/__init__.py",
+      "upstream_sha256": "3980de02cb00a0fa20762e39063c4da31925407a94c389a01d005a93fa7ec2ed"
+    },
+    "tasks/locomotion/mdp/rewards.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/rewards.py",
+      "upstream_sha256": "11d6764f4d5467b90f366a66ba013782b9e48ec43f20c46434fdd60d89d988b8"
+    },
+    "tasks/locomotion/mdp/commands.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/commands.py",
+      "upstream_sha256": "31877425d07293cfdefd29858e105885a0edf8f7d75dc72d2200c29706017641"
+    },
+    "tasks/locomotion/mdp/curriculums.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/curriculums.py",
+      "upstream_sha256": "c65a2a197c431a40b6772ffcd34c7ff203a47a5437033fbf46316897a324711d"
+    },
+    "tasks/locomotion/mdp/observations.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/observations.py",
+      "upstream_sha256": "21f05323699f4699350a13f8c15702faf1a248fb625aa7521317f5a56f1625b4"
+    },
+    "tasks/locomotion/mdp/events.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/mdp/events.py",
+      "upstream_sha256": "fc43f91c9dc9ccd21c5e27fe7bf911ee6d20950c60d2e183589391a30d8ec15d"
+    },
+    "tasks/locomotion/config/s10/__init__.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/__init__.py",
+      "upstream_sha256": "afaf6299d4ad9649a1344760faf8770b49c8a67cbac2fb5399061db36ec26057"
+    },
+    "tasks/locomotion/config/s10/rewards.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/rewards.py",
+      "upstream_sha256": "80302fba371b635a8dfa6d3879cba5914617162292c1c31b3bafcdbf13b149ef",
+      "status": "retired_from_active_source_stage1_v4",
+      "replacement": "config/s10/base_env_cfg.py + stage1/"
+    },
+    "tasks/locomotion/config/s10/rough_env_cfg.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/rough_env_cfg.py",
+      "upstream_sha256": "1f3fd49587d154ea13b36b8d0058ed05e8499f010294f874dba59ed99c4c49cb",
+      "status": "retired_from_active_source_stage1_v4",
+      "replacement": "config/s10/base_env_cfg.py + stage1/"
+    },
+    "tasks/locomotion/config/s10/agents/__init__.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/agents/__init__.py",
+      "upstream_sha256": "5828439ae8fa69a4b9da59c05277b05ac794fcd9c13353e956eb90d5949ad70d"
+    },
+    "tasks/locomotion/config/s10/agents/rsl_rl_ppo_cfg.py": {
+      "source": "source/rl_training/rl_training/tasks/manager_based/locomotion/velocity/config/wheeled/deeprobotics_s10/agents/rsl_rl_ppo_cfg.py",
+      "upstream_sha256": "f2c22b89a2afff1cc447c93f5e89d7f033b64a2631c7972f587098e368ec8d92"
+    },
+    "assets/s10_cfg.py": {
+      "source": "source/rl_training/rl_training/assets/deeprobotics.py",
+      "symbol": "DEEPROBOTICS_S10_CFG",
+      "upstream_sha256": "3296dca7d79e328d91d61fde8d13d9357184fb13500bbffcfc3d6ddd181fa0a1"
+    }
+  },
+  "isaaclab_2_3_2_helpers": {
+    "repository": "https://github.com/isaac-sim/IsaacLab",
+    "ref": "v2.3.2",
+    "files": {
+      "terrains/rough.py": {
+        "source": "source/isaaclab/isaaclab/terrains/config/rough.py",
+        "upstream_sha256": "286241292927189a511cfb2cb6d3b04c7e370de439b042dddcf51f9e0674cb12"
+      },
+      "tasks/locomotion/mdp/base_velocity_command.py": {
+        "source": "source/isaaclab/isaaclab/envs/mdp/commands/velocity_command.py",
+        "symbols": [
+          "UniformVelocityCommand"
+        ],
+        "upstream_sha256": "0ff254a375c9ea8d408824c24145e7ac7906cc7b513c52c4dd4ca0834c1ce241"
+      }
+    }
+  }
+}

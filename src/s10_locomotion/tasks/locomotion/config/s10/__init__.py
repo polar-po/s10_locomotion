@@ -1,0 +1,70 @@
+# Copyright (c) 2025 Deep Robotics
+# SPDX-License-Identifier: BSD 3-Clause
+
+import gymnasium as gym
+
+from . import agents
+
+for mode, config_name in (("Drive", "S10Stage1Drive"), ("Walk", "S10Stage1Walk")):
+    gym.register(
+        id=f"Research-S10-Stage1-{mode}",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.stage1.env_cfg:{config_name}EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg:{config_name}PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
+
+    gym.register(
+        id=f"Research-S10-Stage1V6-{mode}",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v6:{config_name}V6EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v6:{config_name}V6PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
+
+    for suffix in ("", "Oracle"):
+        gym.register(
+            id=f"Research-S10-Stage1V7-{mode}{'-Oracle' if suffix else ''}",
+            entry_point="isaaclab.envs:ManagerBasedRLEnv",
+            disable_env_checker=True,
+            kwargs={
+                "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v7:{config_name}V7{suffix}EnvCfg",
+                "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v7:{config_name}V7{suffix}PPORunnerCfg",
+                "default_agent": "rsl_rl",
+            },
+        )
+
+    for role in ("Teacher", "Student"):
+        runner_name = f"{config_name}V8{role}{'PPO' if role == 'Teacher' else ''}RunnerCfg"
+        gym.register(
+            id=f"Research-S10-Stage1V8-{mode}-{role}",
+            entry_point="isaaclab.envs:ManagerBasedRLEnv",
+            disable_env_checker=True,
+            kwargs={
+                "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v8:{config_name}V8{role}EnvCfg",
+                "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v8:{runner_name}",
+                "default_agent": "rsl_rl",
+            },
+        )
+
+    for revision in (9, 10):
+        for role in ("Teacher", "Student"):
+            runner_name = f"{config_name}V{revision}{role}{'PPO' if role == 'Teacher' else ''}RunnerCfg"
+            gym.register(
+                id=f"Research-S10-Stage1V{revision}-{mode}-{role}",
+                entry_point="isaaclab.envs:ManagerBasedRLEnv",
+                disable_env_checker=True,
+                kwargs={
+                    "env_cfg_entry_point": (
+                        f"{__name__}.stage1.env_cfg_v{revision}:{config_name}V{revision}{role}EnvCfg"
+                    ),
+                    "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v{revision}:{runner_name}",
+                    "default_agent": "rsl_rl",
+                },
+            )
