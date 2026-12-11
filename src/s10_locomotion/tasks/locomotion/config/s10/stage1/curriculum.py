@@ -781,3 +781,115 @@ def progressive_curriculum(env, env_ids, command_name="base_velocity"):
                     result[f"{name}/{label}/tracking_fraction"] = tracking[selected].mean()
                     result[f"{name}/{label}/survival"] = survived[selected].float().mean()
     return result
+
+
+class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
+    """v10_1: 진단만 추가합니다. 기존 과제 점수와 승급 기준은 유지합니다."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        names = {
+            "stop": (
+                "linear_pass", "yaw_pass", "wheel_pass", "leg_speed_pass", "posture_pass",
+                "tilt_pass", "height_pass", "all_contact_pass", "valid_rays_pass", "geometry_pass",
+            ),
+            "move": (),
+            "cycle": ("linear_pass", "yaw_pass", "tracking_pass", "linear_error", "yaw_error"),
+        }
+        common = (
+            "geometry_x_error_m", "geometry_y_error_m", "stance_length_m", "front_width_m",
+            "rear_width_m", "relative_wheel_radps", "absolute_wheel_radps", "wheel_center_mps",
+        )
+        for phase, extra in names.items():
+            counter = f"v10_1_{phase}_steps"
+            self.advanced_counts[counter] = torch.zeros_like(self.ramp_age)
+            for name in (common + extra if phase != "cycle" else extra):
+                key = f"v10_1_{phase}_{name}"
+                self.metrics[key] = torch.zeros_like(self.ramp_age)
+                self.metric_denominators[key] = counter
+        self.cycle_count = torch.zeros_like(self.ramp_age, dtype=torch.long)
+        self.cycle_command = torch.zeros_like(self.command)
+        self.cycle_velocity = torch.zeros_like(self.command)
+
+    def _diagnostic_record(self, phase, mask, values):
+        self.advanced_counts[f"v10_1_{phase}_steps"] += mask
+        for name, value in values.items():
+            self.metrics[f"v10_1_{phase}_{name}"] += value * mask
+
+    def _update_metrics(self):
+        super()._update_metrics()
+        from .signals import (
+            adaptive_support_state, nominal_wheel_xy_tensor, wheel_centers_body_xy, wheel_motion_diagnostics,
+        )
+
+        env, data = self._env, self.robot.data
+        settled = (env.episode_length_buf > 0) & (self.segment_age > self.cfg.ramp_time + 0.5)
+        rest = stopped(self.command)
+        local = wheel_centers_body_xy(data, self.wheel_ids)
+        nominal = nominal_wheel_xy_tensor(self, local)
+        error = (local - nominal).abs()
+        relative, absolute, center = wheel_motion_diagnostics(data, self.wheel_ids, self.wheel_joint_ids)
+        values = {
+            "geometry_x_error_m": error[..., 0].mean(1),
+            "geometry_y_error_m": error[..., 1].mean(1),
+            "stance_length_m": local[:, :2, 0].mean(1) - local[:, 2:, 0].mean(1),
+            "front_width_m": local[:, 0, 1] - local[:, 1, 1],
+            "rear_width_m": local[:, 2, 1] - local[:, 3, 1],
+            "relative_wheel_radps": relative.abs().mean(1),
+            "absolute_wheel_radps": absolute.abs().mean(1),
+            "wheel_center_mps": center.mean(1),
+        }
+        ground = wheel_ground(env, self.wheel_ids)
+        forces = env.scene["contact_forces"].data.net_forces_w_history.torch[:, :, self.contact_ids]
+        contacts = forces.norm(dim=-1).amax(1) > 3.0
+        support = adaptive_support_state(env, contacts, ground)
+        stop_values = dict(values)
+        for i, name in enumerate(("linear", "yaw", "wheel", "leg_speed", "posture", "tilt", "height")):
+            stop_values[f"{name}_pass"] = support["ratios"][:, i] <= 1
+        hits = env.scene["height_scanner"].data.ray_hits_w.torch
+        valid_rays = (torch.isfinite(hits).all(-1) & (hits.abs().amax(-1) < 1e6)).float().mean(1)
+        stop_values["all_contact_pass"] = contacts.all(1)
+        stop_values["valid_rays_pass"] = valid_rays >= self.cfg.support_profile["valid_ray_fraction"]
+        from .rewards_v10_1 import geometry_tolerances
+
+        params = dict(env.cfg.rewards.support_width.params)
+        params.pop("scale")
+        tolerance = geometry_tolerances(
+            self.command, nominal, ground.amax(1) - ground.amin(1), self.cfg.walking,
+            self.cfg.duty_factor / self.cfg.gait_frequency, **params,
+        )
+        stop_values["geometry_pass"] = (error <= tolerance).all(dim=-1).all(dim=-1)
+        self._diagnostic_record("stop", settled & rest, stop_values)
+        self._diagnostic_record("move", settled & ~rest, values)
+
+        # 비중첩 1주기 평균. 명령이 바뀌거나 ramp/정지/reset이면 이전 표본을 폐기합니다.
+        active = settled & ~rest & (self.gait_amplitude >= 0.999) & self.cfg.walking
+        changed = (self.cycle_command != self.command).any(1)
+        discard = ~active | changed
+        self.cycle_count[discard] = 0
+        self.cycle_velocity[discard] = 0
+        self.cycle_command.copy_(self.command)
+        velocity = torch.cat((planar_velocity(data), yaw_velocity(data)[:, None]), 1)
+        self.cycle_velocity += velocity * active[:, None]
+        self.cycle_count += active
+        period = max(1, round(1 / (self.cfg.gait_frequency * env.step_dt)))
+        complete = active & (self.cycle_count == period)
+        mean = self.cycle_velocity / self.cycle_count.clamp_min(1)[:, None]
+        linear_error = (mean[:, :2] - self.command[:, :2]).norm(dim=1)
+        yaw_error = (mean[:, 2] - self.command[:, 2]).abs()
+        linear_tol, yaw_tol = tracking_tolerances(self.command)
+        linear_good, yaw_good = linear_error <= linear_tol, yaw_error <= yaw_tol
+        self._diagnostic_record("cycle", complete, {
+            "linear_pass": linear_good, "yaw_pass": yaw_good, "tracking_pass": linear_good & yaw_good,
+            "linear_error": linear_error, "yaw_error": yaw_error,
+        })
+        self.cycle_count[complete] = 0
+        self.cycle_velocity[complete] = 0
+
+    def reset(self, env_ids=None):
+        ids = indices(self._env, env_ids)
+        result = super().reset(ids)
+        self.cycle_count[ids] = 0
+        self.cycle_command[ids] = 0
+        self.cycle_velocity[ids] = 0
+        return result

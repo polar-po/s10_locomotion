@@ -354,6 +354,7 @@ def training_report_session(runner, num_learning_iterations):
             "argv": sys.argv,
             "start_iteration": runner.current_learning_iteration,
             "expected_final_iteration": expected_final,
+            "policy_initialization": getattr(runner, "actor_initialization", None),
         }
         _json(run_dir / PROVENANCE_FILE, provenance, exclusive=True)
     except Exception as error:

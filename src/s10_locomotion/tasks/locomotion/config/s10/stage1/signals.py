@@ -2,7 +2,7 @@
 
 import torch
 
-from isaaclab.utils.math import quat_apply_inverse, yaw_quat
+from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
 
 def tracking_tolerances(command):
@@ -128,3 +128,32 @@ def adaptive_support_state(env, contacts=None, ground=None):
         & (yaw_speed <= profile["yaw_speed_radps"][0])
         & (wheel_speed <= profile["wheel_speed_mps"][0]),
     }
+
+
+def wheel_centers_body_xy(data, wheel_ids):
+    """URDF FK와 동일한 root/link frame의 바퀴 링크 원점. 실제 접촉점은 아닙니다."""
+    positions = data.body_link_pos_w.torch[:, wheel_ids] - data.root_link_pos_w.torch[:, None]
+    quat = data.root_link_quat_w.torch[:, None].expand(-1, 4, -1)
+    local = quat_apply_inverse(quat.reshape(-1, 4), positions.reshape(-1, 3)).reshape(-1, 4, 3)
+    return local[..., :2]
+
+
+def nominal_wheel_xy_tensor(term, reference):
+    from s10_locomotion.assets.stage1_model import nominal_wheel_xy
+
+    result = getattr(term, "_nominal_wheel_xy_tensor", None)
+    if result is None or result.device != reference.device or result.dtype != reference.dtype:
+        result = reference.new_tensor(nominal_wheel_xy())
+        term._nominal_wheel_xy_tensor = result
+    return result
+
+
+def wheel_motion_diagnostics(data, wheel_ids, joint_ids):
+    """상대 관절 회전, world 절대 축방향 회전, 링크 원점 XY 속도 [SI]."""
+    quat = data.body_link_quat_w.torch[:, wheel_ids]
+    # 기존 evaluation.py의 URDF 바퀴 축 방향 계약과 동일합니다.
+    axis = quat_apply(quat.reshape(-1, 4), quat.new_tensor([0, -1, 0]).expand(quat.shape[0] * 4, 3))
+    axis = axis.reshape(-1, 4, 3)
+    absolute = (data.body_ang_vel_w.torch[:, wheel_ids] * axis).sum(-1)
+    center = data.body_link_lin_vel_w.torch[:, wheel_ids, :2].norm(dim=-1)
+    return data.joint_vel.torch[:, joint_ids], absolute, center

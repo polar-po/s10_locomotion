@@ -111,7 +111,7 @@ def configure_training_console(logger, revision=9):
     if getattr(logger, "_s10_console_selected", False):
         return
     selected_print = _console_print
-    if revision == 10:
+    if revision in (10, 101):
         previous_stages = {}
         previous_episode_rows = []
 

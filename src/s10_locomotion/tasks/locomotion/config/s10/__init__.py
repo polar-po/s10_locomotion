@@ -53,7 +53,7 @@ for mode, config_name in (("Drive", "S10Stage1Drive"), ("Walk", "S10Stage1Walk")
             },
         )
 
-    for revision in (9, 10):
+    for revision in (9, 10, "10_1"):
         for role in ("Teacher", "Student"):
             runner_name = f"{config_name}V{revision}{role}{'PPO' if role == 'Teacher' else ''}RunnerCfg"
             gym.register(
