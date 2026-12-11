@@ -1,0 +1,1865 @@
+{
+  "final_iteration": 4999,
+  "tail_iteration_range": [
+    4500,
+    4999
+  ],
+  "aggregation": "mean of recorded scalar samples; not an episode-count-weighted mean; missing != zero",
+  "metrics": {
+    "Curriculum/forward_speed/backward/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 395,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.37166547775268555,
+      "tail_mean": 0.31982396291539406,
+      "tail_samples": 395,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.999999999765336,
+      "tail_samples": 254,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.40227973461151123,
+      "tail_mean": 0.3057418699874946,
+      "tail_samples": 254,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 100,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3924788534641266,
+      "tail_mean": 0.2978956399532035,
+      "tail_samples": 100,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 119,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.41978076100349426,
+      "tail_mean": 0.3148419292831496,
+      "tail_samples": 119,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.995450496673584,
+      "tail_mean": 0.9741366347885346,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3707430064678192,
+      "tail_mean": 0.31203985931708367,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.35906195640563965,
+      "tail_mean": 0.29440702108230005,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 379,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.40583157539367676,
+      "tail_mean": 0.3195817034671914,
+      "tail_samples": 379,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 251,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.39936283230781555,
+      "tail_mean": 0.30199103162761226,
+      "tail_samples": 251,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 100,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.39178940653800964,
+      "tail_mean": 0.2978899112530053,
+      "tail_samples": 100,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 107,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3945503830909729,
+      "tail_mean": 0.30661941326667214,
+      "tail_samples": 107,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999998639163,
+      "tail_samples": 438,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9909202456474304,
+      "tail_mean": 0.9783523682862112,
+      "tail_samples": 438,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.4052087664604187,
+      "tail_mean": 0.31002438191503084,
+      "tail_samples": 438,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_left/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.39042386412620544,
+      "tail_mean": 0.2937557519324226,
+      "tail_samples": 438,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3482969105243683,
+      "tail_mean": 0.3019940002908921,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 253,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.33339306712150574,
+      "tail_mean": 0.2900910117868665,
+      "tail_samples": 253,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 112,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3631329834461212,
+      "tail_mean": 0.2711396795181957,
+      "tail_samples": 112,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 116,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3905150294303894,
+      "tail_mean": 0.2954595169566315,
+      "tail_samples": 116,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999996026357,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9874893426895142,
+      "tail_mean": 0.9790098698933919,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.349391371011734,
+      "tail_mean": 0.2948534307590065,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/backward_right/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3405725955963135,
+      "tail_mean": 0.27775673605605133,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/disturbance_progress": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 0.9999999403953552,
+      "tail_mean": 0.9999999998498623,
+      "tail_samples": 397,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.23878031969070435,
+      "tail_mean": 0.2078281087558646,
+      "tail_samples": 397,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999997750768,
+      "tail_samples": 265,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.2235235869884491,
+      "tail_mean": 0.20819897752975658,
+      "tail_samples": 265,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 104,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.21515999734401703,
+      "tail_mean": 0.19236464666699668,
+      "tail_samples": 104,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 108,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.20275159180164337,
+      "tail_mean": 0.17946226809592056,
+      "tail_samples": 108,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999998675453,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9773513674736023,
+      "tail_mean": 0.9786644648181068,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.23038744926452637,
+      "tail_mean": 0.20538059495285982,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.2170543521642685,
+      "tail_mean": 0.19127439775297211,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999996887486,
+      "tail_samples": 383,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.17184340953826904,
+      "tail_mean": 0.19237152576250785,
+      "tail_samples": 383,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 241,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.2270786166191101,
+      "tail_mean": 0.1846096818398151,
+      "tail_samples": 241,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 123,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.19813278317451477,
+      "tail_mean": 0.19381168566083884,
+      "tail_samples": 123,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 125,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.2227080762386322,
+      "tail_mean": 0.18414464436192066,
+      "tail_samples": 125,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 431,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9917304515838623,
+      "tail_mean": 0.982119695562221,
+      "tail_samples": 431,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.1914369910955429,
+      "tail_mean": 0.18683905767227182,
+      "tail_samples": 431,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_left/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.17772522568702698,
+      "tail_mean": 0.17167119173713358,
+      "tail_samples": 431,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 398,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.23862144351005554,
+      "tail_mean": 0.2019990317721795,
+      "tail_samples": 398,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999997644086,
+      "tail_samples": 253,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.2849423289299011,
+      "tail_mean": 0.1968739359734374,
+      "tail_samples": 253,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 96,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.2100934386253357,
+      "tail_mean": 0.19846856375685698,
+      "tail_samples": 96,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 112,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.27645745873451233,
+      "tail_mean": 0.18214574259971933,
+      "tail_samples": 112,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 447,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9885402917861938,
+      "tail_mean": 0.9807903064577371,
+      "tail_samples": 447,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.25036191940307617,
+      "tail_mean": 0.19890595310715586,
+      "tail_samples": 447,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/forward_right/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.23882606625556946,
+      "tail_mean": 0.1842078390527075,
+      "tail_samples": 447,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 404,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.4001215100288391,
+      "tail_mean": 0.352859548818652,
+      "tail_samples": 404,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 254,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.38341209292411804,
+      "tail_mean": 0.34437056844980696,
+      "tail_samples": 254,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 104,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3791349232196808,
+      "tail_mean": 0.33883550515971506,
+      "tail_samples": 104,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9893617021276596,
+      "tail_samples": 94,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3723568022251129,
+      "tail_mean": 0.3295341268815893,
+      "tail_samples": 94,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9988938051778659,
+      "tail_samples": 452,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.994804859161377,
+      "tail_mean": 0.9817609757976195,
+      "tail_samples": 452,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.398904949426651,
+      "tail_mean": 0.3457866481843248,
+      "tail_samples": 452,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_side/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3891242444515228,
+      "tail_mean": 0.3299909561410942,
+      "tail_samples": 452,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 387,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.37214991450309753,
+      "tail_mean": 0.36929210924208933,
+      "tail_samples": 387,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999997606239,
+      "tail_samples": 249,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.40486133098602295,
+      "tail_mean": 0.3585523152088066,
+      "tail_samples": 249,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 115,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.38793087005615234,
+      "tail_mean": 0.3522129910147708,
+      "tail_samples": 115,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 93,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3908177316188812,
+      "tail_mean": 0.3448089428486363,
+      "tail_samples": 93,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999998632921,
+      "tail_samples": 436,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9677159190177917,
+      "tail_mean": 0.9831044374529375,
+      "tail_samples": 436,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.37934958934783936,
+      "tail_mean": 0.36421497289193877,
+      "tail_samples": 436,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/left_turn/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3609768748283386,
+      "tail_mean": 0.3479330098136849,
+      "tail_samples": 436,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999998384698,
+      "tail_samples": 369,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.37712109088897705,
+      "tail_mean": 0.3514419810033749,
+      "tail_samples": 369,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 0.9999999403953552,
+      "tail_mean": 0.9999999997615814,
+      "tail_samples": 250,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3447868227958679,
+      "tail_mean": 0.3345554832816124,
+      "tail_samples": 250,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 121,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3526849150657654,
+      "tail_mean": 0.3281648914552917,
+      "tail_samples": 121,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 114,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.37880757451057434,
+      "tail_mean": 0.33001929050997686,
+      "tail_samples": 114,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999998607368,
+      "tail_samples": 428,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9939634799957275,
+      "tail_mean": 0.9776935942958449,
+      "tail_samples": 428,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3663187325000763,
+      "tail_mean": 0.3451938661180924,
+      "tail_samples": 428,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_side/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.35285067558288574,
+      "tail_mean": 0.3273231820769121,
+      "tail_samples": 428,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 373,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3464122712612152,
+      "tail_mean": 0.3697995579034969,
+      "tail_samples": 373,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 261,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.3870706558227539,
+      "tail_mean": 0.35937761592453926,
+      "tail_samples": 261,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 114,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.36776411533355713,
+      "tail_mean": 0.34405563588727983,
+      "tail_samples": 114,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 1.0,
+      "tail_samples": 89,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.369977742433548,
+      "tail_mean": 0.3459247141406777,
+      "tail_samples": 89,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9999999998604107,
+      "tail_samples": 427,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9903770685195923,
+      "tail_mean": 0.9732341125991362,
+      "tail_samples": 427,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.34341514110565186,
+      "tail_mean": 0.36190635384664605,
+      "tail_samples": 427,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/right_turn/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.33385488390922546,
+      "tail_mean": 0.34516387724206377,
+      "tail_samples": 427,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/flat/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.996684349816421,
+      "tail_samples": 377,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/flat/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 377,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/rough/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9930327869341021,
+      "tail_samples": 244,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/rough/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 244,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/slope/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9262295081967213,
+      "tail_samples": 122,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/slope/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 122,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/slope_inv/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9545454545454546,
+      "tail_samples": 121,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/slope_inv/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 121,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/speed_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/survival": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9825162341648882,
+      "tail_samples": 440,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/terrain_exposure": {
+      "last_iteration": 4999,
+      "last_value": 0.9896113276481628,
+      "tail_mean": 0.9731849694793875,
+      "tail_samples": 440,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/terrain_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 440,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/transition_stage": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Curriculum/forward_speed/stop/transition_tracking_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 440,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/action_rate_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.031096376478672028,
+      "tail_mean": -0.032794929441064595,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/action_smooth_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.03878727927803993,
+      "tail_mean": -0.040764402508735656,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/alive": {
+      "last_iteration": 4999,
+      "last_value": 1.0000133514404297,
+      "tail_mean": 0.9990868661403656,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/ang_vel_xy_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.030550723895430565,
+      "tail_mean": -0.029216280173510314,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/height_band": {
+      "last_iteration": 4999,
+      "last_value": -3.8558283677048166e-07,
+      "tail_mean": -6.905084673387574e-07,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_acc_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.04928833991289139,
+      "tail_mean": -0.06464606980606914,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_acc_wheel_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.002716067712754011,
+      "tail_mean": -0.003219237291254103,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_pos_limits": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": -1.069536439786134e-07,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_torques_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.009375803172588348,
+      "tail_mean": -0.009524997462518513,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/knee_direction": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/lin_vel_z_l2": {
+      "last_iteration": 4999,
+      "last_value": -0.06794645637273788,
+      "tail_mean": -0.06642201383411885,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/orientation_band": {
+      "last_iteration": 4999,
+      "last_value": -1.7584301792439305e-09,
+      "tail_mean": -8.479215828769517e-06,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/posture": {
+      "last_iteration": 4999,
+      "last_value": -0.0457749105989933,
+      "tail_mean": -0.050613836988806726,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/standing_contact": {
+      "last_iteration": 4999,
+      "last_value": -0.054160431027412415,
+      "tail_mean": -0.05623292901366949,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/standing_quality": {
+      "last_iteration": 4999,
+      "last_value": 0.2741568088531494,
+      "tail_mean": 0.29421473839879037,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/stop_motion": {
+      "last_iteration": 4999,
+      "last_value": -0.09720636159181595,
+      "tail_mean": -0.10366808718442917,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/support_width": {
+      "last_iteration": 4999,
+      "last_value": -0.00010589769954094663,
+      "tail_mean": -0.0002600903514394304,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/swing_clearance": {
+      "last_iteration": 4999,
+      "last_value": -0.06682188808917999,
+      "tail_mean": -0.06996871642023325,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/swing_height_shortfall": {
+      "last_iteration": 4999,
+      "last_value": -0.027650030329823494,
+      "tail_mean": -0.0311777464710176,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/track_ang_vel_z_exp": {
+      "last_iteration": 4999,
+      "last_value": 3.4299798011779785,
+      "tail_mean": 3.413509395599365,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/track_lin_vel_xy_exp": {
+      "last_iteration": 4999,
+      "last_value": 4.317371368408203,
+      "tail_mean": 4.1372287240028385,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/trot_contact": {
+      "last_iteration": 4999,
+      "last_value": 1.6020612716674805,
+      "tail_mean": 1.5561037793159485,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/undesired_contacts": {
+      "last_iteration": 4999,
+      "last_value": -1.7109636019085883e-06,
+      "tail_mean": -0.0003948232845102666,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/walking_contact_motion": {
+      "last_iteration": 4999,
+      "last_value": -0.1952076554298401,
+      "tail_mean": -0.19011163213849067,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/wheel_rotation": {
+      "last_iteration": 4999,
+      "last_value": -0.3548448979854584,
+      "tail_mean": -0.35482366061210635,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/yaw_drift": {
+      "last_iteration": 4999,
+      "last_value": -0.014789308421313763,
+      "tail_mean": -0.015636258206068305,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/bad_orientation_2": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.00044698596610578533,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/illegal_contact": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/terrain_out_of_bounds": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/time_out": {
+      "last_iteration": 4999,
+      "last_value": 1.0,
+      "tail_mean": 0.9995530213117599,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Loss/entropy": {
+      "last_iteration": 4999,
+      "last_value": -21.946760177612305,
+      "tail_mean": -21.82034354019165,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Loss/learning_rate": {
+      "last_iteration": 4999,
+      "last_value": 2.2500000341096893e-05,
+      "tail_mean": 2.3451249613572145e-05,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Loss/surrogate": {
+      "last_iteration": 4999,
+      "last_value": 0.022950537502765656,
+      "tail_mean": 0.03264432283677161,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Loss/symmetry": {
+      "last_iteration": 4999,
+      "last_value": 5.033214983996004e-05,
+      "tail_mean": 8.607913647574606e-05,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Loss/value": {
+      "last_iteration": 4999,
+      "last_value": 0.03314338997006416,
+      "tail_mean": 0.08445739763230085,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/backward_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.869223952293396,
+      "tail_mean": 0.711871893858319,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/backward_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.6798908710479736,
+      "tail_mean": 0.5564468748186325,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/backward_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7510342001914978,
+      "tail_mean": 0.7623487728404569,
+      "tail_samples": 444,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/base_height": {
+      "last_iteration": 4999,
+      "last_value": 0.3859844505786896,
+      "tail_mean": 0.38751067489385604,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/combined_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.8490017652511597,
+      "tail_mean": 0.6827555599090783,
+      "tail_samples": 494,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/combined_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.6419045329093933,
+      "tail_mean": 0.524501500108283,
+      "tail_samples": 494,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/combined_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7334012985229492,
+      "tail_mean": 0.7395733388570639,
+      "tail_samples": 494,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/contact_wheel_speed": {
+      "last_iteration": 4999,
+      "last_value": 0.059525828808546066,
+      "tail_mean": 0.06366885251551867,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/error_vel_x": {
+      "last_iteration": 4999,
+      "last_value": 0.01851727068424225,
+      "tail_mean": 0.025474114559590817,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/error_vel_xy": {
+      "last_iteration": 4999,
+      "last_value": 0.026625093072652817,
+      "tail_mean": 0.03313860422745347,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/error_vel_y": {
+      "last_iteration": 4999,
+      "last_value": 0.01560594979673624,
+      "tail_mean": 0.016217890249565242,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/error_vel_yaw": {
+      "last_iteration": 4999,
+      "last_value": 0.034887488931417465,
+      "tail_mean": 0.03556042565777898,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/fl_swing_clearance": {
+      "last_iteration": 4999,
+      "last_value": 0.026410719379782677,
+      "tail_mean": 0.026509469952434302,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/fl_swing_height_error": {
+      "last_iteration": 4999,
+      "last_value": 0.006068163551390171,
+      "tail_mean": 0.006228738502599299,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/fl_swing_lift_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.9490488171577454,
+      "tail_mean": 0.9447752714157105,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/forward_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.805952787399292,
+      "tail_mean": 0.6532633200453387,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/forward_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.6282894015312195,
+      "tail_mean": 0.5018531512137916,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/forward_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7437793016433716,
+      "tail_mean": 0.7287619752354092,
+      "tail_samples": 450,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/fr_swing_clearance": {
+      "last_iteration": 4999,
+      "last_value": 0.029458777979016304,
+      "tail_mean": 0.029312372263520955,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/fr_swing_height_error": {
+      "last_iteration": 4999,
+      "last_value": 0.0049826824106276035,
+      "tail_mean": 0.005253732676617801,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/fr_swing_lift_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.9771378636360168,
+      "tail_mean": 0.976873391509056,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/height_error": {
+      "last_iteration": 4999,
+      "last_value": 0.014319412410259247,
+      "tail_mean": 0.012817257704213261,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hl_swing_clearance": {
+      "last_iteration": 4999,
+      "last_value": 0.03374871611595154,
+      "tail_mean": 0.03326018935069442,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hl_swing_height_error": {
+      "last_iteration": 4999,
+      "last_value": 0.006011112127453089,
+      "tail_mean": 0.006215758820995688,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hl_swing_lift_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.9838888645172119,
+      "tail_mean": 0.9808969331979751,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hr_swing_clearance": {
+      "last_iteration": 4999,
+      "last_value": 0.031153805553913116,
+      "tail_mean": 0.031131021216511727,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hr_swing_height_error": {
+      "last_iteration": 4999,
+      "last_value": 0.006140807643532753,
+      "tail_mean": 0.006495164289139211,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hr_swing_lift_fraction": {
+      "last_iteration": 4999,
+      "last_value": 0.9850620627403259,
+      "tail_mean": 0.9871296267509461,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/invalid_height_rays": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/knee_flip": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/left_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.9181152582168579,
+      "tail_mean": 0.7601161915045537,
+      "tail_samples": 488,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/left_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7330348491668701,
+      "tail_mean": 0.5979792672881216,
+      "tail_samples": 488,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/left_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7821624279022217,
+      "tail_mean": 0.7609527198994746,
+      "tail_samples": 488,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/max_hipx": {
+      "last_iteration": 4999,
+      "last_value": 0.24980977177619934,
+      "tail_mean": 0.2646896457374096,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/max_joint_error": {
+      "last_iteration": 4999,
+      "last_value": 0.5584620833396912,
+      "tail_mean": 0.5456881176233291,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/outside_task_tile": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/pitch_deg": {
+      "last_iteration": 4999,
+      "last_value": 1.30951988697052,
+      "tail_mean": 1.1992509895563126,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/posture_error": {
+      "last_iteration": 4999,
+      "last_value": 0.2557005286216736,
+      "tail_mean": 0.2605304341316223,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/right_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.8498337268829346,
+      "tail_mean": 0.7532532605169253,
+      "tail_samples": 489,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/right_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.6462372541427612,
+      "tail_mean": 0.5875393955202693,
+      "tail_samples": 489,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/right_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.740147590637207,
+      "tail_mean": 0.7534601222761813,
+      "tail_samples": 489,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/roll_deg": {
+      "last_iteration": 4999,
+      "last_value": 3.286522626876831,
+      "tail_mean": 3.058610029220581,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/sideways_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.9107427000999451,
+      "tail_mean": 0.8787435936138003,
+      "tail_samples": 483,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/sideways_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7345914840698242,
+      "tail_mean": 0.704214641828221,
+      "tail_samples": 483,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/sideways_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.7904784679412842,
+      "tail_mean": 0.7812497431940667,
+      "tail_samples": 483,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/stance_contact": {
+      "last_iteration": 4999,
+      "last_value": 0.9006167054176331,
+      "tail_mean": 0.901978076338768,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/standing_contacts": {
+      "last_iteration": 4999,
+      "last_value": 0.9830385446548462,
+      "tail_mean": 0.9825057454109192,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/standing_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/stop_drift": {
+      "last_iteration": 4999,
+      "last_value": 0.013925762847065926,
+      "tail_mean": 0.014489420609548689,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/stop_wheel_speed": {
+      "last_iteration": 4999,
+      "last_value": 0.03858170285820961,
+      "tail_mean": 0.038069676488637925,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/swing_lift": {
+      "last_iteration": 4999,
+      "last_value": 0.9225997924804688,
+      "tail_mean": 0.9266404128074646,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.6677582263946533,
+      "tail_mean": 0.5739674070775509,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/trot_contact_match": {
+      "last_iteration": 4999,
+      "last_value": 0.9094145894050598,
+      "tail_mean": 0.9118433574438095,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/turn_linear_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.9458391666412354,
+      "tail_mean": 0.9237980328329883,
+      "tail_samples": 481,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/turn_tracking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.768785834312439,
+      "tail_mean": 0.7460621288065603,
+      "tail_samples": 481,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/turn_yaw_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.8036459684371948,
+      "tail_mean": 0.7956049495576077,
+      "tail_samples": 481,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/walking_pass": {
+      "last_iteration": 4999,
+      "last_value": 0.4073903262615204,
+      "tail_mean": 0.39612083053588865,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/wheel_speed": {
+      "last_iteration": 4999,
+      "last_value": 1.1649593114852905,
+      "tail_mean": 1.247358127117157,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Perf/collection_time": {
+      "last_iteration": 4999,
+      "last_value": 4.260831832885742,
+      "tail_mean": 4.1410074825286864,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Perf/learning_time": {
+      "last_iteration": 4999,
+      "last_value": 0.6679134368896484,
+      "tail_mean": 0.6883235869407653,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Perf/total_fps": {
+      "last_iteration": 4999,
+      "last_value": 19945.0,
+      "tail_mean": 20411.914,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Policy/mean_std": {
+      "last_iteration": 4999,
+      "last_value": 0.06691212952136993,
+      "tail_mean": 0.06741369216144084,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Train/mean_episode_length": {
+      "last_iteration": 4999,
+      "last_value": 1000.0,
+      "tail_mean": 999.2895805664062,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    },
+    "Train/mean_reward": {
+      "last_iteration": 4999,
+      "last_value": 190.1885223388672,
+      "tail_mean": 185.7904158935547,
+      "tail_samples": 500,
+      "nonfinite_samples": 0
+    }
+  }
+}

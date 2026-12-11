@@ -98,6 +98,12 @@ def restore_progress(env, state):
 
 
 class S10OnPolicyRunner(OnPolicyRunner):
+    def learn(self, num_learning_iterations, init_at_random_ep_len=False):
+        from s10_locomotion.experiment_reports import training_report_session
+
+        with training_report_session(self, num_learning_iterations):
+            return super().learn(num_learning_iterations, init_at_random_ep_len=init_at_random_ep_len)
+
     def save(self, path, infos=None):
         infos = dict(infos or {})
         infos["s10_curriculum"] = curriculum_state(self.env.unwrapped)

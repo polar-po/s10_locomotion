@@ -66,3 +66,11 @@ v5 이어 학습은 커리큘럼 진행도와 지형 레벨도 복원합니다. 
 - [프로젝트 구조](docs/architecture.md)
 - [정리 내역](docs/cleanup_plan.md)
 - [고정 원본과 출처](docs/upstream.md)
+
+## 공유용 학습 보고서
+
+학습 종료 후 요약·최종 지표·50회 구간별 추이(CSV·그림)·실제 실행 설정·출처를
+`docs/experiments/<실험명>/<실행명>/`에 자동 저장합니다.
+기존 `git add .` → `git commit` → `git push`로 소스와 보고서를 함께 올릴 수 있습니다.
+체크포인트·원본 TensorBoard·재생 조작 로그·영상은 계속 제외합니다.
+완료된 v10 주행·보행 보고서와 수동 내보내기 방법은 [학습 기록](docs/experiments/README.md)에 있습니다.
