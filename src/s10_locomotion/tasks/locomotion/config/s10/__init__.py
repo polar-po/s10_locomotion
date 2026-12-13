@@ -7,6 +7,16 @@ from . import agents
 
 for mode, config_name in (("Drive", "S10Stage1Drive"), ("Walk", "S10Stage1Walk")):
     gym.register(
+        id=f"Research-S10-Stage1V14-{mode}",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v14:{config_name}V14EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v14:{config_name}V14PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
+    gym.register(
         id=f"Research-S10-Stage1-{mode}",
         entry_point="isaaclab.envs:ManagerBasedRLEnv",
         disable_env_checker=True,
@@ -53,7 +63,7 @@ for mode, config_name in (("Drive", "S10Stage1Drive"), ("Walk", "S10Stage1Walk")
             },
         )
 
-    for revision in (9, 10, "10_1", 11):
+    for revision in (9, 10, "10_1", 11, 12, 13):
         for role in ("Teacher", "Student"):
             runner_name = f"{config_name}V{revision}{role}{'PPO' if role == 'Teacher' else ''}RunnerCfg"
             gym.register(

@@ -35,6 +35,8 @@ SUMMARY_TAGS = (
     "Metrics/base_velocity/posture_stop_geometry_x_error_m",
     "Metrics/base_velocity/posture_stop_geometry_y_error_m",
     "Metrics/base_velocity/posture_stop_stance_length_m",
+    "Metrics/base_velocity/posture_stop_front_width_m",
+    "Metrics/base_velocity/posture_stop_rear_width_m",
     "Metrics/base_velocity/posture_stop_geometry_pass",
     "Metrics/base_velocity/posture_stop_posture_pass",
     "Metrics/base_velocity/posture_stop_wheel_pass",
@@ -136,11 +138,19 @@ def _metrics(scalars, final_iteration, tail_size):
 
 
 def _curve(scalars, final_iteration, interval):
+    independent_terrain = any(tag.endswith("/instant_pass") for tag in scalars)
     tags = [
         tag
         for tag in scalars
         if tag.startswith(("Train/", "Episode_Reward/", "Metrics/", "Loss/", "Policy/"))
         or (tag.startswith("Curriculum/") and tag.endswith(("_stage", "/disturbance_progress")))
+        or (
+            independent_terrain
+            and tag.startswith("Curriculum/")
+            and tag.endswith(
+                ("/instant_pass", "/cycle_pass", "/gait_pass", "/progress", "/terrain_exposure", "/survival")
+            )
+        )
     ]
     rows = [
         {"iteration_start": i, "iteration_end": min(i + interval - 1, final_iteration)}

@@ -193,6 +193,9 @@ class CapabilityTaskSampler(TaskSampler):
     def robustness_progress(self):
         return self.speed_stage.float().mean() / self.capability_cfg["stages"]
 
+    def terrain_stage_for(self, task_ids):
+        return self.terrain_stage[self.group_ids[task_ids]]
+
     def probabilities(self):
         result = torch.zeros_like(self.score)
         for group in range(len(self.groups)):
@@ -331,7 +334,7 @@ class TransitionTaskSampler(CapabilityTaskSampler):
 
     def update_transitions(self, task_ids, tracking, survived, gait, stages, transition_stages, crossed):
         groups = self.group_ids[task_ids]
-        current = (stages[:, 0] == self.speed_stage[groups]) & (stages[:, 1] == self.terrain_stage[groups])
+        current = (stages[:, 0] == self.speed_stage[groups]) & (stages[:, 1] == self.terrain_stage_for(task_ids))
         current &= transition_stages == self.transition_stage[groups]
         # 다른 종류 전환을 열었어도 실제 가능한 상대가 없었던 표본으로 통과시키지 않습니다.
         current &= (transition_stages < 2) | crossed | ~survived
@@ -351,7 +354,8 @@ class TransitionTaskSampler(CapabilityTaskSampler):
             )
             bad = (track < self.transition_cfg["retreat_tracking"]) | (alive < self.transition_cfg["retreat_survival"])
             self.transition_bad_windows[group] = torch.where(bad, self.transition_bad_windows[group] + 1, 0)
-            if ready and self.transition_stage[group] < self.speed_stage[group]:
+            ceiling = min(int(self.speed_stage[group]), self.transition_cfg.get("stages", int(self.speed_stage[group])))
+            if ready and self.transition_stage[group] < ceiling:
                 self.transition_stage[group] += 1
                 self.transition_bad_windows[group] = 0
             elif self.transition_bad_windows[group] >= self.transition_cfg["retreat_windows"]:
@@ -384,3 +388,167 @@ class TransitionTaskSampler(CapabilityTaskSampler):
         super().load_state_dict(state)
         for name in ("transition_stage", "transition_windows", "transition_bad_windows"):
             getattr(self, name).copy_(state[name].to(self.device))
+
+
+class IndependentTerrainTaskSampler(TransitionTaskSampler):
+    """v12: 평지 속도와 세 지형의 숙달도를 독립적으로 평가합니다.
+
+    terrain_stage는 재생·요약 호환을 위한 지형 단계 최댓값입니다.
+    실제 표본 허용 범위와 승급은 terrain_stages[group, terrain]를 사용합니다.
+    """
+
+    EXTRA_STATE = ("terrain_stages", "mastery_windows", "mastery_good_windows", "mastery_bad_windows")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.terrain_stages = torch.zeros(len(self.groups), 4, dtype=torch.long, device=self.device)
+        # count / instant / cycle / survival / exposure / gait / directed progress
+        self.mastery_windows = torch.zeros(len(self.groups), 4, 7, device=self.device)
+        self.mastery_good_windows = torch.zeros_like(self.terrain_stages)
+        self.mastery_bad_windows = torch.zeros_like(self.terrain_stages)
+
+    def terrain_stage_for(self, task_ids):
+        return self.terrain_stages[self.group_ids[task_ids], self.table_terrain[task_ids]]
+
+    def probabilities(self):
+        result = torch.zeros_like(self.score)
+        cfg = self.capability_cfg
+        for group in range(len(self.groups)):
+            progress = float(self.terrain_stages[group, 1:].float().mean()) / (len(cfg["terrain_levels"]) - 1)
+            for terrain, (first, last) in enumerate(
+                zip(cfg["initial_terrain_weights"], cfg["final_terrain_weights"], strict=True)
+            ):
+                maximum = cfg["terrain_levels"][int(self.terrain_stages[group, terrain])]
+                mask = (self.group_ids == group) & (self.table_terrain == terrain) & (self.table_level <= maximum)
+                prior = self.log_prior[mask].softmax(0)
+                learning = (self.progress[mask] / self.temperature + self.log_prior[mask]).softmax(0)
+                result[mask] = (
+                    (first + progress * (last - first))
+                    / len(self.groups)
+                    * (
+                        (1 - self.exploration - self.rehearsal) * learning
+                        + self.rehearsal * prior
+                        + self.exploration / mask.sum()
+                    )
+                )
+        return result
+
+    def update_mastery(self, task_ids, instant, cycle, survived, exposed, gait, progress, stages):
+        cfg = self.capability_cfg
+        groups, terrains = self.group_ids[task_ids], self.table_terrain[task_ids]
+        for group, name in enumerate(self.groups):
+            current = (groups == group) & (stages[:, 0] == self.speed_stage[group])
+            current &= stages[:, 1] == self.terrain_stage_for(task_ids)
+            for terrain in range(4):
+                if terrain == 0 and name == "stop":
+                    continue
+                maximum = cfg["terrain_levels"][int(self.terrain_stages[group, terrain])]
+                mask = current & (terrains == terrain)
+                mask &= self.frontier[task_ids] if terrain == 0 else self.table_level[task_ids] == maximum
+                if mask.any():
+                    values = torch.stack(
+                        (instant[mask], cycle[mask], survived[mask].float(), exposed[mask], gait[mask], progress[mask]),
+                        1,
+                    )
+                    self.mastery_windows[group, terrain, 0] += mask.sum()
+                    self.mastery_windows[group, terrain, 1:] += values.sum(0)
+            for terrain in range(4):
+                window = self.mastery_windows[group, terrain]
+                if window[0] < cfg["minimum_episodes"]:
+                    continue
+                track, averaged, alive, exposure, quality, directed = window[1:] / window[0]
+                ready = (track >= cfg["tracking"][terrain]) & (averaged >= cfg["cycle"][terrain])
+                ready &= (alive >= cfg["survival"]) & (quality >= cfg["gait"][terrain])
+                ready &= directed >= cfg["progress"][terrain]
+                if terrain:
+                    ready &= exposure >= cfg["exposure"]
+                bad = (alive < cfg["retreat_survival"]) | (track < cfg["retreat_tracking"])
+                self.mastery_good_windows[group, terrain] = torch.where(
+                    ready, self.mastery_good_windows[group, terrain] + 1, 0
+                )
+                self.mastery_bad_windows[group, terrain] = torch.where(
+                    bad, self.mastery_bad_windows[group, terrain] + 1, 0
+                )
+                stage = self.speed_stage if terrain == 0 else self.terrain_stages[:, terrain]
+                ceiling = cfg["stages"] if terrain == 0 else len(cfg["terrain_levels"]) - 1
+                previous = int(stage[group])
+                if self.mastery_good_windows[group, terrain] >= cfg["promotion_windows"]:
+                    stage[group] = min(previous + 1, ceiling)
+                elif self.mastery_bad_windows[group, terrain] >= cfg["retreat_windows"]:
+                    stage[group] = max(previous - 1, 0)
+                window.zero_()
+                if int(stage[group]) != previous:
+                    self.mastery_good_windows[group, terrain] = self.mastery_bad_windows[group, terrain] = 0
+                    affected = self.group_ids == group
+                    if terrain:
+                        affected &= self.table_terrain == terrain
+                    for buffer in (self.score, self.progress, self.count, self.survival):
+                        buffer[affected] = 0
+                    self.transition_windows[group] = 0
+                    self.transition_bad_windows[group] = 0
+                    self.transition_stage[group] = min(int(self.transition_stage[group]), int(self.speed_stage[group]))
+                    if terrain == 0:
+                        # 이전 속도에서 모인 지형 성적은 새 상한으로 이전하지 않습니다.
+                        self.mastery_windows[group] = 0
+                        self.mastery_good_windows[group] = self.mastery_bad_windows[group] = 0
+                        break
+        self.terrain_stage.copy_(self.terrain_stages.amax(1))
+
+    def state_dict(self):
+        return super().state_dict() | {name: getattr(self, name).detach().cpu().clone() for name in self.EXTRA_STATE}
+
+    def validate_state_dict(self, state):
+        TaskSampler.validate_state_dict(self, state)
+        names = (
+            "speed_stage",
+            "terrain_stage",
+            "capability_windows",
+            "regression_windows",
+            "transition_stage",
+            "transition_windows",
+            "transition_bad_windows",
+        ) + self.EXTRA_STATE
+        for name in names:
+            value, expected = state.get(name), getattr(self, name)
+            if (
+                not isinstance(value, torch.Tensor)
+                or value.shape != expected.shape
+                or value.dtype != expected.dtype
+                or not torch.isfinite(value).all()
+                or (value < 0).any()
+            ):
+                raise ValueError(f"잘못된 독립 지형 커리큘럼 상태: {name}")
+        if (state["speed_stage"] > self.capability_cfg["stages"]).any():
+            raise ValueError("속도 단계 범위를 벗어났습니다.")
+        if (
+            (state["terrain_stages"] >= len(self.capability_cfg["terrain_levels"])).any()
+            or state["terrain_stages"][:, 0].any()
+            or not torch.equal(state["terrain_stage"], state["terrain_stages"].amax(1))
+        ):
+            raise ValueError("지형 종류별 단계 또는 요약 단계가 잘못되었습니다.")
+        if (state["transition_stage"] > state["speed_stage"]).any() or (
+            state["transition_stage"] > self.transition_cfg["stages"]
+        ).any():
+            raise ValueError("전환 단계 범위를 벗어났습니다.")
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        for name in self.EXTRA_STATE:
+            getattr(self, name).copy_(state[name].to(self.device))
+
+
+class FrontierTerrainTaskSampler(IndependentTerrainTaskSampler):
+    """현재 상한 bin의 경험을 보장하되 명령·지형 비중과 승급 기준은 유지합니다."""
+
+    def probabilities(self):
+        result = super().probabilities()
+        fraction = self.capability_cfg["frontier_fraction"]
+        for group in range(len(self.groups)):
+            for terrain in range(4):
+                mask = (self.group_ids == group) & (self.table_terrain == terrain)
+                available = mask & (result > 0)
+                frontier = available & self.frontier
+                mass = result[mask].sum()
+                result[mask] *= 1 - fraction
+                result[frontier] += fraction * mass / frontier.sum().clamp_min(1)
+        return result

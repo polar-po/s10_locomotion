@@ -13,7 +13,7 @@ from isaaclab.utils import configclass
 
 import s10_locomotion.tasks.locomotion.mdp as mdp
 
-from .commands import stopped, trot_reference
+from .commands import gait_reference, stopped
 from .signals import gait_scores, nearest_ground, planar_velocity, roll_pitch, tracking_tolerances, yaw_velocity
 
 
@@ -38,9 +38,7 @@ def state(env):
     ground = nearest_ground(env.scene["height_scanner"].data.ray_hits_w.torch, wheels, env.scene.env_origins[:, 2])
     forces = env.scene["contact_forces"].data.net_forces_w_history.torch[:, :, term.contact_ids]
     contacts = forces.norm(dim=-1).amax(dim=1) > 3.0
-    expected, swing_height = trot_reference(
-        term.phase, term.gait_amplitude, term.cfg.duty_factor, term.cfg.foot_clearance
-    )
+    expected, swing_height = gait_reference(term)
     result = {
         "term": term,
         "data": data,

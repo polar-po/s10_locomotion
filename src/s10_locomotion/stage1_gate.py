@@ -131,7 +131,7 @@ def assess_gate(summary, checkpoint_sha256, walking, learning_role, randomized=F
 
 
 def validate_gate_report(report, walking, learning_role, revision=8):
-    if revision in (9, 10, 101, 11):
+    if revision in (9, 10, 101, 11, 12, 13, 14):
         return validate_capability_gate(report, walking, learning_role, revision)
     if revision != 8:
         raise ValueError("지원하지 않는 Stage1 gate 버전입니다.")
@@ -162,13 +162,16 @@ def capability_gate_schema(revision):
         10: "s10_stage1_v10_gate_2",
         101: "s10_stage1_v10_1_gate_1",
         11: "s10_stage1_v11_gate_1",
+        12: "s10_stage1_v12_gate_1",
+        13: "s10_stage1_v13_gate_1",
+        14: "s10_stage1_v14_gate_1",
     }.get(revision)
 
 
 def assess_capability_gate(summary, checkpoint_sha256, walking, learning_role, randomized=False, *, revision=9):
     """평지·요철의 정지 정확도와 경사의 안정 지지·제한된 드리프트를 평가합니다."""
     # 조건표·반복·생존·보행 검증은 기존 구현을 재사용합니다.
-    if revision not in (9, 10, 101, 11):
+    if revision not in (9, 10, 101, 11, 12, 13, 14):
         raise ValueError("지원하지 않는 안정 지지 gate 버전입니다.")
     result = assess_gate(summary, checkpoint_sha256, walking, learning_role, randomized)
     for row in result["cases"]:
@@ -178,7 +181,7 @@ def assess_capability_gate(summary, checkpoint_sha256, walking, learning_role, r
         ]
         support = float(np.mean([r["braking"].get("support_fraction", 0.0) for r in samples]))
         row["support_fraction"] = support
-        if revision in (10, 101, 11) and row["name"] == "stop" and row["terrain"] != "slope":
+        if revision in (10, 101, 11, 12, 13, 14) and row["name"] == "stop" and row["terrain"] != "slope":
             motion_support = float(np.mean([r["motion"].get("support_fraction", 0.0) for r in samples]))
             row["motion_support_fraction"] = motion_support
             if motion_support < CAPABILITY_GATE_THRESHOLDS["support_fraction"]:
@@ -210,7 +213,7 @@ def assess_capability_gate(summary, checkpoint_sha256, walking, learning_role, r
         + "; pyramid slope starts; flat/rough strict stop; slope four-contact support, "
         "tilt<=25deg, leg speed<=1rad/s, linear<=0.15m/s, yaw<=0.10rad/s; no noise/push",
     )
-    if revision in (10, 101, 11):
+    if revision in (10, 101, 11, 12, 13, 14):
         result["conditions"] = (
             ("randomized dynamics" if randomized else "nominal dynamics")
             + "; adaptive_stop_1: terrain-adaptive posture/tilt/height/leg speed, "

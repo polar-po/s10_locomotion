@@ -23,6 +23,8 @@ class VelocityActor(MLPModel):
     추정기에는 명령·바퀴 관절각·보행 위상을 제외한 50개 센서/행동 값만 전달합니다.
     """
 
+    frame_sizes = (57, 59)
+
     def __init__(
         self, obs, obs_groups, obs_set, output_dim, history_length=10, estimator_hidden_dims=(256, 128, 64), **kwargs
     ):
@@ -31,8 +33,8 @@ class VelocityActor(MLPModel):
         if kwargs.get("obs_normalization", False):
             raise ValueError("v7은 기존 센서 스케일을 사용하며 추가 관측 정규화는 지원하지 않습니다.")
         self.history_length = history_length
-        if obs["policy"].shape[-1] not in (570, 590):
-            raise ValueError("v7 policy는 57(Drive)/59(Walk)차원 × 10프레임이어야 합니다.")
+        if obs["policy"].shape[-1] not in tuple(size * history_length for size in self.frame_sizes):
+            raise ValueError(f"policy는 {self.frame_sizes}차원 프레임 × 10이어야 합니다.")
         self.frame_dim = obs["policy"].shape[-1] // history_length
         super().__init__(obs, obs_groups, obs_set, output_dim, **kwargs)
         self.register_buffer("estimator_indices", torch.tensor([*range(6), *range(9, 21), *range(25, 57)]))
@@ -63,6 +65,12 @@ class VelocityActor(MLPModel):
 
     def as_onnx(self, verbose=False):
         return _ExportVelocityActor(self, verbose)
+
+
+class SensorVelocityActor(VelocityActor):
+    """기존 추정기를 유지하고 Walk의 주파수 관측 한 개만 추가 허용합니다."""
+
+    frame_sizes = (57, 60)
 
 
 class _ExportVelocityActor(nn.Module):
@@ -125,6 +133,9 @@ class VelocityPPO(PPO):
             self._velocity_sse += error.square().sum(0)
             self._velocity_error += error.sum(0)
             self._velocity_samples += error.shape[0]
+            recorder = getattr(self, "record_velocity_context", None)
+            if recorder is not None:
+                recorder(error)
         return actions
 
     def update(self) -> dict[str, float]:
@@ -315,3 +326,42 @@ class VelocityPPO(PPO):
         self.storage.clear()
 
         return loss_dict
+
+
+class ContextVelocityPPO(VelocityPPO):
+    """정책/추정 손실은 기존과 동일. rollout 오차를 상황별로 별도 집계합니다."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.velocity_context_provider = None
+        self.velocity_context_statistics = {}
+
+    def record_velocity_context(self, error):
+        if self.velocity_context_provider is None:
+            return
+        for name, mask in self.velocity_context_provider().items():
+            if mask.shape != error.shape[:1] or mask.dtype != torch.bool:
+                raise ValueError("추정기 진단 mask는 환경별 bool이어야 합니다.")
+            if name not in self.velocity_context_statistics:
+                # act는 inference_mode 안에서 실행되지만 update는 그 밖에서 통계를 비웁니다.
+                with torch.inference_mode(False):
+                    self.velocity_context_statistics[name] = torch.zeros(7, device=self.device)
+            sums = self.velocity_context_statistics[name]
+            weight = mask[:, None]
+            sums[:3] += (error.square() * weight).sum(0)
+            sums[3:6] += (error * weight).sum(0)
+            sums[6] += mask.sum()
+
+    def update(self):
+        result = super().update()
+        for name, sums in self.velocity_context_statistics.items():
+            if self.is_multi_gpu:
+                torch.distributed.all_reduce(sums)
+            count = sums[6].item()
+            result[f"velocity_context_{name}_samples"] = count
+            if count:
+                for i, axis in enumerate("xyz"):
+                    result[f"velocity_context_{name}_rmse_{axis}"] = (sums[i] / count).sqrt().item()
+                    result[f"velocity_context_{name}_bias_{axis}"] = (sums[3 + i] / count).item()
+            sums.zero_()
+        return result

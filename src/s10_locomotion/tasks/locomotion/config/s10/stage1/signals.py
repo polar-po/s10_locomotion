@@ -138,6 +138,17 @@ def wheel_centers_body_xy(data, wheel_ids):
     return local[..., :2]
 
 
+def wheel_centers_body_velocity_xy(data, wheel_ids):
+    """바퀴 링크의 몸통 좌표 변화율. 몸통 병진·회전에 의한 속도는 제거합니다."""
+    positions = data.body_link_pos_w.torch[:, wheel_ids] - data.root_link_pos_w.torch[:, None]
+    relative = data.body_link_lin_vel_w.torch[:, wheel_ids] - data.root_link_lin_vel_w.torch[:, None]
+    omega = data.root_link_ang_vel_w.torch[:, None].expand_as(positions)
+    relative = relative - torch.cross(omega, positions, dim=-1)
+    quat = data.root_link_quat_w.torch[:, None].expand(-1, len(wheel_ids), -1)
+    local = quat_apply_inverse(quat.reshape(-1, 4), relative.reshape(-1, 3)).reshape_as(relative)
+    return local[..., :2]
+
+
 def nominal_wheel_xy_tensor(term, reference):
     from s10_locomotion.assets.stage1_model import nominal_wheel_xy
 

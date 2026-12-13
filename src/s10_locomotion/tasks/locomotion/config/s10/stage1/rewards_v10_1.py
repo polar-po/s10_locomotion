@@ -2,7 +2,7 @@
 
 import torch
 
-from .commands import stopped
+from .commands import gait_stance_time, stopped
 from .rewards import state, unit_error
 from .signals import nominal_wheel_xy_tensor, wheel_centers_body_xy
 
@@ -17,6 +17,8 @@ def geometry_tolerances(
         vx, vy, wz = command.unbind(1)
         local_x = vx[:, None] - wz[:, None] * nominal[None, :, 1]
         local_y = vy[:, None] + wz[:, None] * nominal[None, :, 0]
+        if isinstance(stance_time, torch.Tensor):
+            stance_time = stance_time[:, None, None]
         motion = command.new_tensor(walk_xy) + 0.5 * stance_time * torch.stack(
             (local_x.abs(), local_y.abs()), dim=-1
         )
@@ -45,7 +47,7 @@ def support_geometry(env, stop_xy, drive_xy, turn_extra, walk_xy, terrain_extra,
     nominal = nominal_wheel_xy_tensor(term, local)
     span = s["ground"].amax(1) - s["ground"].amin(1)
     tolerance = geometry_tolerances(
-        term.command, nominal, span, term.cfg.walking, term.cfg.duty_factor / term.cfg.gait_frequency,
+        term.command, nominal, span, term.cfg.walking, gait_stance_time(term),
         stop_xy, drive_xy, turn_extra, walk_xy, terrain_extra, terrain_span,
     )
     # Walk 이동에서는 실제 접촉이 아니라 목표 stance를 사용합니다.

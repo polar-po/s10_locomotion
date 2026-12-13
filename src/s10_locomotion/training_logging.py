@@ -41,6 +41,10 @@ V11_CONSOLE_METRICS = V10_CONSOLE_METRICS | {
     "posture_stop_posture_pass",
     "posture_stop_wheel_pass",
 }
+V12_CONSOLE_METRICS = V11_CONSOLE_METRICS | {
+    "posture_stop_front_width_m",
+    "posture_stop_rear_width_m",
+}
 
 
 def select_compact_console_metrics(message, previous_stages, metrics=V10_CONSOLE_METRICS):
@@ -76,11 +80,17 @@ def select_console_metrics(message, metrics=CONSOLE_COMMAND_METRICS):
             parts = label.split("/")
             # 명령별 두 단계와 외란 진행도를 표시하고 지형별 세부 표는 숨깁니다.
             if not (
-                (len(parts) == 4 and parts[-1] in ("speed_stage", "terrain_stage", "transition_stage"))
+                (
+                    len(parts) == 4
+                    and (
+                        parts[-1] in ("speed_stage", "terrain_stage", "transition_stage")
+                        or parts[-1].endswith("_terrain_stage")
+                    )
+                )
                 or (len(parts) == 3 and parts[-1] == "disturbance_progress")
             ):
                 continue
-        elif label.startswith("Mean velocity_rollout_bias_"):
+        elif label.startswith(("Mean velocity_rollout_bias_", "Mean velocity_context_")):
             # 학생 추정기 RMSE는 남기고 축별 bias는 TensorBoard에서 확인합니다.
             continue
         lines.append(line)
@@ -118,10 +128,16 @@ def configure_training_console(logger, revision=9):
     if getattr(logger, "_s10_console_selected", False):
         return
     selected_print = _console_print
-    if revision in (10, 101, 11):
+    if revision in (10, 101, 11, 12, 13, 14):
         previous_stages = {}
         previous_episode_rows = []
-        metrics = V11_CONSOLE_METRICS if revision == 11 else V10_CONSOLE_METRICS
+        metrics = (
+            V12_CONSOLE_METRICS
+            if revision in (12, 13, 14)
+            else V11_CONSOLE_METRICS
+            if revision == 11
+            else V10_CONSOLE_METRICS
+        )
 
         def selected_print(*values, **kwargs):
             if len(values) == 1 and isinstance(values[0], str):

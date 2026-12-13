@@ -15,6 +15,7 @@ from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import planar_velocity, roll_pitch, yaw_velocity
 
 LEGS = ("fl", "fr", "hl", "hr")
+LEG_JOINTS = ("hipx", "hipy", "knee")
 SPEED_CHARTS = (
     ("vx (heading)", "m/s", ("cmd", "act", "est"), ("command_vx", "heading_true_vx", "heading_estimate_vx")),
     ("vy (heading)", "m/s", ("cmd", "act", "est"), ("command_vy", "heading_true_vy", "heading_estimate_vy")),
@@ -40,6 +41,9 @@ vz_world_mps: [0] 0 기준선, [1] 실제
 *_wheel_radps: [0] 기구학 기준, [1] 정책 보정, [2] 최종 목표, [3] 실제(동작 전)
 *_wheel_response_radps: [0] 최종 목표, [1] 실제(동작 후)
 *_torque_Nm: [0] 모터 요청, [1] 모터 제한 후 출력(마지막 물리 substep)
+*_hipx_rad / *_hipy_rad / *_knee_rad: [0] 이번 목표각(지연 전), [1] 동작 후 실제각
+*_hipx_torque_Nm 등: [0] 다리 모터 요청, [1] 모터 제한 후 출력(마지막 물리 substep)
+*_wheel_position_body_m: [0] 몸통 기준 x, [1] y, [2] z (바퀴 링크 원점)
 센서·추정·명령 그래프는 action 직전의 같은 시점입니다. 바퀴 응답은 별도 동작 후 시점입니다.
 """
 
@@ -52,6 +56,11 @@ def _array(value):
 
 def _put(row, prefix, values, names):
     row.update({f"{prefix}_{name}": float(value) for name, value in zip(names, _array(values), strict=True)})
+
+
+def _put_leg_joints(row, prefix, values):
+    for leg, joints in zip(LEGS, _array(values).reshape(4, 3), strict=True):
+        _put(row, f"{prefix}_{leg}", joints, LEG_JOINTS)
 
 
 class ControlTelemetry:
@@ -69,6 +78,7 @@ class ControlTelemetry:
         self.term = env.command_manager.get_term("base_velocity")
         self.robot = env.scene["robot"]
         self.wheel_action = env.action_manager.get_term("joint_vel")
+        self.leg_action = env.action_manager.get_term("joint_pos")
         self.values = {}
         self._pending = None
         self._file = None
@@ -86,6 +96,24 @@ class ControlTelemetry:
             raise RuntimeError("이전 계측 행을 end()로 완료해야 합니다.")
         d, term = self.robot.data, self.term
         row = {"time_before_s": self.env.common_step_counter * self.env.step_dt}
+        if getattr(self.env.cfg, "stage1_revision", None) in (12, 13, 14):
+            # 장시간 정지의 누적 변위·방향 변화와 clock 상태를 재생 없이 분석합니다.
+            _put(row, "base_position_world", d.root_link_pos_w.torch[0], ("x", "y", "z"))
+            forward = quat_apply(d.root_quat_w.torch[:1], d.root_quat_w.torch.new_tensor([[1.0, 0.0, 0.0]]))[0]
+            row["base_heading_rad"] = float(torch.atan2(forward[1], forward[0]))
+            row["gait_phase"] = float(term.phase[0])
+            row["gait_amplitude"] = float(term.gait_amplitude[0])
+        if getattr(self.env.cfg, "stage1_revision", None) == 14:
+            row["gait_frequency_hz"] = float(term.gait_frequency[0])
+            row["gait_duty_factor"] = float(term.cfg.duty_factor)
+            row["posture_settle_age_s"] = float(term.posture_settle_age[0])
+            row["posture_settle_blend"] = float(
+                term.posture_blend[0]
+                if hasattr(term, "posture_blend")
+                else (term.posture_settle_age[0] / term.cfg.posture_settle_s).clamp(0, 1)
+            )
+            row["assigned_terrain_kind"] = float(term.table_terrain[term.task_ids[0]])
+        row["command_age_s"] = float(term.segment_age[0])
         _put(row, "command", term.command[0], ("vx", "vy", "yaw"))
         truth = obs["velocity_target"][0] if "velocity_target" in obs else d.root_lin_vel_b.torch[0]
         _put(row, "body_true", truth, ("vx", "vy", "vz"))
@@ -109,6 +137,9 @@ class ControlTelemetry:
         _put(row, "action_wheel", action[0, -4:], LEGS)
         q = d.joint_pos.torch[0, term.leg_ids]
         q0 = d.default_joint_pos.torch[0, term.leg_ids]
+        _put_leg_joints(row, "action_leg", action[0, :12])
+        _put_leg_joints(row, "q_target_before", self.leg_action.processed_actions[0])
+        _put_leg_joints(row, "qd_before", d.joint_vel.torch[0, term.leg_ids])
         for index, leg in enumerate(LEGS):
             _put(row, f"q_{leg}", q[index * 3 : index * 3 + 3], ("hipx", "hipy", "knee"))
             _put(row, f"q_error_{leg}", (q - q0)[index * 3 : index * 3 + 3], ("hipx", "hipy", "knee"))
@@ -118,7 +149,19 @@ class ControlTelemetry:
         row["rear_track_m"] = float(local[2, 1] - local[3, 1])
         forces = self.env.scene["contact_forces"].data.net_forces_w_history.torch[0, :, term.contact_ids]
         _put(row, "contact_before", forces.norm(dim=-1).amax(dim=0) > 3.0, LEGS)
-        row["diagnostic_settled"] = float(getattr(term, "diagnostic_settled", False))
+        body_forces = quat_apply_inverse(d.root_quat_w.torch[0].expand(4, -1), forces[-1])
+        # COM/link 좌표를 섞지 않도록 링크 좌표가 없으면 미기록으로 둡니다.
+        if all(hasattr(d, name) for name in ("body_link_pos_w", "root_link_pos_w", "root_link_quat_w")):
+            positions = d.body_link_pos_w.torch[0, term.wheel_ids] - d.root_link_pos_w.torch[0]
+            link_positions = quat_apply_inverse(d.root_link_quat_w.torch[0].expand(4, -1), positions)
+        else:
+            link_positions = np.full((4, 3), np.nan)
+        for leg, position, force in zip(LEGS, _array(link_positions), _array(body_forces), strict=True):
+            _put(row, f"wheel_position_body_{leg}", position, ("x", "y", "z"))
+            _put(row, f"contact_force_body_{leg}", force, ("x", "y", "z"))
+        row["diagnostic_settled"] = float(
+            getattr(term, "diagnostic_settled", row["command_age_s"] > term.cfg.ramp_time + 0.5)
+        )
         self._pending = row
         # 렌더링은 물리 step 안에서 수행됩니다. 완료된 이전 행을 계속 표시합니다.
 
@@ -137,10 +180,17 @@ class ControlTelemetry:
             row[f"wheel_correction_{leg}"] = row[f"wheel_target_{leg}"] - row[f"wheel_reference_{leg}"]
         d = self.robot.data
         _put(row, "wheel_after", np.full(4, np.nan) if reset else d.joint_vel.torch[0, self.term.wheel_joint_ids], LEGS)
+        q_after = np.full(12, np.nan) if reset else _array(d.joint_pos.torch[0, self.term.leg_ids])
+        q_target = np.full(12, np.nan) if reset else _array(self.leg_action.processed_actions[0])
+        _put_leg_joints(row, "q_target", q_target)
+        _put_leg_joints(row, "q_after", q_after)
+        _put_leg_joints(row, "q_tracking_error", q_target - q_after)
+        _put_leg_joints(row, "qd_after", np.full(12, np.nan) if reset else d.joint_vel.torch[0, self.term.leg_ids])
         for prefix, field in (("torque_request", "computed_effort"), ("torque_output", "applied_effort")):
             # articulation manager가 구성한 native joint 순서를 사용합니다.
-            values = getattr(self.robot.actuators, field).torch[0, self.term.wheel_joint_ids]
-            _put(row, prefix, np.full(4, np.nan) if reset else values, LEGS)
+            values = getattr(self.robot.actuators, field).torch[0]
+            _put(row, prefix, np.full(4, np.nan) if reset else values[self.term.wheel_joint_ids], LEGS)
+            _put_leg_joints(row, f"leg_{prefix}", np.full(12, np.nan) if reset else values[self.term.leg_ids])
         _put(row, "heading_after", np.full(2, np.nan) if reset else planar_velocity(d)[0], ("vx", "vy"))
         row["yaw_after"] = math.nan if reset else float(yaw_velocity(d)[0])
         reward_mgr = self.env.reward_manager
@@ -223,6 +273,13 @@ class ControlTelemetry:
             add(f"{leg}_wheel_response_radps", (f"wheel_target_{leg}", f"wheel_after_{leg}"))
             add(f"{leg}_torque_Nm", (f"torque_request_{leg}", f"torque_output_{leg}"))
             add(f"{leg}_contact", (f"contact_before_{leg}",))
+            add(f"{leg}_wheel_position_body_m", tuple(f"wheel_position_body_{leg}_{axis}" for axis in ("x", "y", "z")))
+            for joint in LEG_JOINTS:
+                add(f"{leg}_{joint}_rad", (f"q_target_{leg}_{joint}", f"q_after_{leg}_{joint}"))
+                add(
+                    f"{leg}_{joint}_torque_Nm",
+                    (f"leg_torque_request_{leg}_{joint}", f"leg_torque_output_{leg}_{joint}"),
+                )
         for viz in self.env.sim.visualizers:
             viz.add_live_plots(managers, scalars=scalars)
             if hasattr(viz, "register_ui_callback") and viz.cfg.visualizer_type == "newton_gl":
@@ -287,6 +344,194 @@ class ControlTelemetry:
         if self._file is not None:
             self._file.close()
             self._file = None
+
+
+def _write_leg_control_plots(rows, output, plt):
+    """새 계측 열이 있는 CSV에만 다리 목표/응답·토크·링크 위치 그림을 추가합니다."""
+    plots = (
+        (
+            "leg_tracking.png",
+            "rad",
+            "time after action [s]",
+            (("q_target", "target (before delay)"), ("q_after", "actual after")),
+        ),
+        (
+            "leg_torque.png",
+            "Nm",
+            "time after action [s]",
+            (("leg_torque_request", "requested"), ("leg_torque_output", "output")),
+        ),
+        (
+            "wheel_positions.png",
+            "m",
+            "time before action [s]",
+            (("wheel_position_body", "wheel link in body frame"),),
+        ),
+    )
+    for filename, unit, xlabel, series in plots:
+        labels = ("x", "y", "z") if filename == "wheel_positions.png" else LEG_JOINTS
+        columns = [f"{prefix}_{leg}_{joint}" for leg in LEGS for joint in labels for prefix, _ in series]
+        if not all(column in rows.dtype.names for column in columns):
+            continue
+        time = rows["time_before_s" if filename == "wheel_positions.png" else "time_after_s"]
+        fig, axes = plt.subplots(4, 3, figsize=(14, 11), constrained_layout=True)
+        for leg, leg_axes in zip(LEGS, axes, strict=True):
+            for joint, ax in zip(labels, leg_axes, strict=True):
+                for prefix, label in series:
+                    ax.plot(time, rows[f"{prefix}_{leg}_{joint}"], label=label)
+                if filename == "leg_tracking.png":
+                    nominal = rows[f"q_{leg}_{joint}"] - rows[f"q_error_{leg}_{joint}"]
+                    ax.plot(time, nominal, linestyle="--", color="gray", label="nominal")
+                ax.set(xlabel=xlabel, ylabel=f"{leg}/{joint} [{unit}]")
+                ax.grid(alpha=0.25)
+                ax.legend(fontsize=7)
+        fig.savefig(output / filename, dpi=150)
+        plt.close(fig)
+
+
+def summarize_posture_control(rows):
+    """저장된 동일 시점 표본만 요약합니다. 접촉 해제를 곧바로 발 들기로 해석하지 않습니다."""
+    required = {"base_position_world_x", "base_position_world_y", "base_heading_rad", "wheel_position_body_fl_x"}
+    if not required.issubset(rows.dtype.names):
+        return None
+    valid = (rows["reset"] == 0) & rows["diagnostic_settled"].astype(bool)
+    rest = (np.hypot(rows["command_vx"], rows["command_vy"]) < 0.05) & (np.abs(rows["command_yaw"]) < 0.10)
+    output = {"stop_segments": [], "phases": {}}
+    time = rows["time_before_s"]
+    dt = float(np.median(np.diff(time))) if len(rows) > 1 else 0.02
+    # reset, 명령 전환 및 정착 구간에서 누적 변위를 분리합니다.
+    stop = valid & rest
+    edges = np.diff(np.r_[False, stop, False].astype(int))
+    for begin, end in zip(np.flatnonzero(edges == 1), np.flatnonzero(edges == -1), strict=True):
+        xy = np.column_stack([rows[f"base_position_world_{axis}"][begin:end] for axis in "xy"])
+        heading = np.unwrap(rows["base_heading_rad"][begin:end])
+        output["stop_segments"].append(
+            {
+                "start_s": float(time[begin]),
+                "duration_s": float(time[end - 1] - time[begin] + dt),
+                "net_displacement_m": float(np.linalg.norm(xy[-1] - xy[0])),
+                "path_m": float(np.linalg.norm(np.diff(xy, axis=0), axis=1).sum()),
+                "heading_change_rad": float(heading[-1] - heading[0]),
+                "front_width_change_m": float(rows["front_track_m"][end - 1] - rows["front_track_m"][begin]),
+                "rear_width_change_m": float(rows["rear_track_m"][end - 1] - rows["rear_track_m"][begin]),
+            }
+        )
+    phases = {
+        "stop": stop,
+        "left": valid & ~rest & (rows["command_yaw"] >= 0.10),
+        "right": valid & ~rest & (rows["command_yaw"] <= -0.10),
+        "straight": valid & ~rest & (np.abs(rows["command_yaw"]) < 0.10),
+    }
+    for name, mask in phases.items():
+        if not mask.any():
+            continue
+        phase = {"samples": int(mask.sum()), "legs": {}}
+        for leg in LEGS:
+            entry = {"position_range_body_m": {}, "torque_Nm": {}}
+            for axis in "xyz":
+                values = rows[f"wheel_position_body_{leg}_{axis}"][mask]
+                values = values[np.isfinite(values)]
+                if len(values):
+                    entry["position_range_body_m"][axis] = float(np.ptp(values))
+            for joint in LEG_JOINTS:
+                key = f"leg_torque_output_{leg}_{joint}"
+                if key not in rows.dtype.names:
+                    continue
+                values = rows[key][mask]
+                values = values[np.isfinite(values)]
+                if len(values):
+                    entry["torque_Nm"][joint] = {
+                        "rms": float(np.sqrt(np.mean(values**2))),
+                        "max_abs": float(np.abs(values).max()),
+                    }
+            off = mask & (rows[f"contact_before_{leg}"] < 0.5)
+            edges = np.diff(np.r_[False, off, False].astype(int))
+            durations = [
+                float(time[e - 1] - time[b] + dt)
+                for b, e in zip(
+                    np.flatnonzero(edges == 1),
+                    np.flatnonzero(edges == -1),
+                    strict=True,
+                )
+            ]
+            entry["contact_loss_runs_ge_0p1s"] = sum(value >= 0.10 - 1e-6 for value in durations)
+            phase["legs"][leg] = entry
+        output["phases"][name] = phase
+    return output
+
+
+def summarize_velocity_estimator(rows):
+    """몸통 좌표계 오차와 지연 후보. 일정 속도만으로 지연을 추정하지 않습니다."""
+    axes = ("vx", "vy", "vz")
+    needed = {f"body_{kind}_{axis}" for kind in ("true", "estimate") for axis in axes}
+    needed |= {"reset", "command_vx", "command_vy", "command_yaw", "command_age_s", "time_before_s"}
+    if not needed.issubset(rows.dtype.names):
+        return {"available": False}
+    truth = np.stack([rows[f"body_true_{axis}"] for axis in axes], 1)
+    estimate = np.stack([rows[f"body_estimate_{axis}"] for axis in axes], 1)
+    valid = (rows["reset"] == 0) & np.isfinite(truth).all(1) & np.isfinite(estimate).all(1)
+    if not valid.any():
+        return {"available": False}
+    stop = (np.hypot(rows["command_vx"], rows["command_vy"]) < 0.05) & (np.abs(rows["command_yaw"]) < 0.10)
+    turn = ~stop & (np.abs(rows["command_yaw"]) >= 0.10)
+    speed = np.hypot(truth[:, 0], truth[:, 1])
+    contexts = {
+        "all": np.ones(len(rows), dtype=bool),
+        "stop": stop,
+        "straight": ~stop & ~turn,
+        "turn": turn,
+        "transition": rows["command_age_s"] < 1.5,
+        "actual_speed_low": speed < 0.3,
+        "actual_speed_mid": (speed >= 0.3) & (speed < 0.7),
+        "actual_speed_high": speed >= 0.7,
+    }
+    if "assigned_terrain_kind" in rows.dtype.names:
+        contexts.update(
+            {
+                f"assigned_{label}": rows["assigned_terrain_kind"] == i
+                for i, label in enumerate(("flat", "rough", "slope", "slope_inv"))
+            }
+        )
+    result = {"available": True, "coordinate_frame": "body", "by_context": {}}
+    for name, mask in contexts.items():
+        selected = valid & mask
+        entry = {"samples": int(selected.sum())}
+        if selected.any():
+            error = estimate[selected] - truth[selected]
+            entry["rmse_mps"] = dict(zip(axes, np.sqrt(np.mean(error**2, 0)).tolist(), strict=True))
+            entry["bias_mps"] = dict(zip(axes, np.mean(error, 0).tolist(), strict=True))
+        result["by_context"][name] = entry
+    # 과거 실제 속도와 오차가 최소인 lag를 지연 후보로 기록합니다.
+    dt = float(np.median(np.diff(rows["time_before_s"]))) if len(rows) > 1 else 0.0
+    result["delay_candidates"] = {}
+    if dt <= 0:
+        return result
+    max_lag = min(round(0.2 / dt), len(rows) - 1)
+    resets = np.cumsum(~valid)
+    target_indices = np.arange(max_lag, len(rows))
+    eligible = valid[target_indices] & valid[target_indices - max_lag]
+    eligible &= resets[target_indices] == resets[target_indices - max_lag]
+    eligible &= (
+        np.abs(rows["time_before_s"][target_indices] - rows["time_before_s"][target_indices - max_lag] - max_lag * dt)
+        < dt / 2
+    )
+    target_indices = target_indices[eligible]
+    for i, axis in enumerate(axes):
+        if len(target_indices) < 50 or np.std(truth[target_indices, i]) < 0.03:
+            result["delay_candidates"][axis] = None
+            continue
+        errors = [
+            np.mean((estimate[target_indices, i] - truth[target_indices - lag, i]) ** 2) for lag in range(max_lag + 1)
+        ]
+        lag = int(np.argmin(errors))
+        result["delay_candidates"][axis] = {
+            "seconds": lag * dt,
+            "at_search_boundary": lag == max_lag,
+            "unshifted_rmse_mps": float(np.sqrt(errors[0])),
+            "shifted_rmse_mps": float(np.sqrt(errors[lag])),
+        }
+    result["delay_note"] = "0~0.2초 오차 최소 후보입니다. 충분한 속도 변화가 필요하며 인과적 지연을 증명하지 않습니다."
+    return result
 
 
 def write_control_report(output):
@@ -365,7 +610,9 @@ def write_control_report(output):
         ax.legend()
     fig.savefig(output / "estimation.png", dpi=150)
     plt.close(fig)
+    _write_leg_control_plots(rows, output, plt)
     summary = {"rows": int(rows.size), "reset_rows": int((~valid).sum()), "directions": {}}
+    summary["velocity_estimator"] = summarize_velocity_estimator(rows)
     estimate_valid = valid.copy()
     for axis in ("vx", "vy", "vz"):
         estimate_valid &= np.isfinite(rows[f"body_estimate_{axis}"]) & np.isfinite(rows[f"body_true_{axis}"])
@@ -406,4 +653,7 @@ def write_control_report(output):
                 for leg in LEGS
             },
         }
+    posture = summarize_posture_control(rows)
+    if posture is not None:
+        summary["posture_control"] = posture
     (output / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False))

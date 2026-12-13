@@ -2,9 +2,25 @@
 
 import torch
 
-from s10_locomotion.task_curriculum import CapabilityTaskSampler, TaskSampler, TransitionTaskSampler, build_tasks
+from isaaclab.utils.math import quat_apply
 
-from .commands import Stage1VelocityCommand, indices, stopped, trot_reference
+from s10_locomotion.task_curriculum import (
+    CapabilityTaskSampler,
+    FrontierTerrainTaskSampler,
+    IndependentTerrainTaskSampler,
+    TaskSampler,
+    TransitionTaskSampler,
+    build_tasks,
+)
+
+from .commands import (
+    Stage1VelocityCommand,
+    gait_period_steps,
+    gait_reference,
+    gait_stance_time,
+    indices,
+    stopped,
+)
 from .signals import gait_scores, planar_velocity, roll_pitch, wheel_ground, yaw_velocity
 
 
@@ -251,9 +267,7 @@ class TaskVelocityCommand(Stage1VelocityCommand):
         if self.cfg.walking:
             contact = self._env.scene["contact_forces"].data.net_forces_w_history.torch
             contact = contact[:, :, self.contact_ids].norm(dim=-1).amax(dim=1) > 3
-            desired, target_height = trot_reference(
-                self.phase, self.gait_amplitude, self.cfg.duty_factor, self.cfg.foot_clearance
-            )
+            desired, target_height = gait_reference(self)
             ground = wheel_ground(self._env, self.wheel_ids)
             clearance = data.body_pos_w.torch[:, self.wheel_ids, 2] - ground - 0.081
             _, gait_quality, _, _ = gait_scores(contact, desired, clearance, target_height)
@@ -337,7 +351,7 @@ class CapabilityVelocityCommand(TaskVelocityCommand):
         super().assign_tasks(ids)
         groups = self.sampler.group_ids[self.task_ids[ids]]
         self.assigned_stages[ids, 0] = self.sampler.speed_stage[groups]
-        self.assigned_stages[ids, 1] = self.sampler.terrain_stage[groups]
+        self.assigned_stages[ids, 1] = self.sampler.terrain_stage_for(self.task_ids[ids])
         self.disturbance_progress = float(self.sampler.robustness_progress)
         self.progress = self.yaw_progress = self.disturbance_progress
 
@@ -438,9 +452,7 @@ class CapabilityVelocityCommand(TaskVelocityCommand):
         quality = 0.5 * (linear_quality + yaw_quality)
         gait_good = torch.ones_like(valid)
         if self.cfg.walking:
-            expected, height = trot_reference(
-                self.phase, self.gait_amplitude, self.cfg.duty_factor, self.cfg.foot_clearance
-            )
+            expected, height = gait_reference(self)
             ground = wheel_ground(self._env, self.wheel_ids)
             clearance = data.body_pos_w.torch[:, self.wheel_ids, 2] - ground - 0.081
             _, gait_quality, _, _ = gait_scores(contacts, expected, clearance, height)
@@ -668,7 +680,7 @@ class ProgressiveVelocityCommand(CapabilityVelocityCommand):
         self.sequence_planned[ids] *= active
         sequence_groups = self.sampler.group_ids[self.sequence_tasks[ids]]
         self.sequence_stages[ids, :, 0] = self.sampler.speed_stage[sequence_groups]
-        self.sequence_stages[ids, :, 1] = self.sampler.terrain_stage[sequence_groups]
+        self.sequence_stages[ids, :, 1] = self.sampler.terrain_stage_for(self.sequence_tasks[ids])
         self.sequence_crossed[ids] = ((sequence_groups != groups[:, None]) & active).any(1)
         self.motion_target[ids] = self.sequence_targets[ids, 0]
         self.planned_steps[ids] = self.sequence_planned[ids].sum(1)
@@ -870,15 +882,24 @@ class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
         stop_values["valid_rays_pass"] = valid_rays >= self.cfg.support_profile["valid_ray_fraction"]
         from .rewards_v10_1 import geometry_tolerances
 
-        params = dict(env.cfg.rewards.support_width.params)
-        params.pop("scale")
-        params.pop("stopped_multiplier", None)  # 보상 크기는 형상 허용 범위를 바꾸지 않습니다.
+        # 보상 전용 계수는 성공 판정의 허용 범위를 바꾸지 않습니다.
+        params = {
+            name: env.cfg.rewards.support_width.params[name]
+            for name in (
+                "stop_xy",
+                "drive_xy",
+                "turn_extra",
+                "walk_xy",
+                "terrain_extra",
+                "terrain_span",
+            )
+        }
         tolerance = geometry_tolerances(
             self.command,
             nominal,
             ground.amax(1) - ground.amin(1),
             self.cfg.walking,
-            self.cfg.duty_factor / self.cfg.gait_frequency,
+            gait_stance_time(self),
             **params,
         )
         stop_values["geometry_pass"] = (error <= tolerance).all(dim=-1).all(dim=-1)
@@ -895,8 +916,8 @@ class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
         velocity = torch.cat((planar_velocity(data), yaw_velocity(data)[:, None]), 1)
         self.cycle_velocity += velocity * active[:, None]
         self.cycle_count += active
-        period = max(1, round(1 / (self.cfg.gait_frequency * env.step_dt)))
-        complete = active & (self.cycle_count == period)
+        period = gait_period_steps(self)
+        complete = active & (self.cycle_count >= period)
         mean = self.cycle_velocity / self.cycle_count.clamp_min(1)[:, None]
         linear_error = (mean[:, :2] - self.command[:, :2]).norm(dim=1)
         yaw_error = (mean[:, 2] - self.command[:, 2]).abs()
@@ -922,4 +943,452 @@ class PostureDiagnosticVelocityCommand(ProgressiveVelocityCommand):
         self.cycle_count[ids] = 0
         self.cycle_command[ids] = 0
         self.cycle_velocity[ids] = 0
+        return result
+
+
+def settled_gait_observation(env, command_name="base_velocity"):
+    """이동 clock은 유지하고 완전 정지는 (sin, cos)=(0, 1)로 보간합니다."""
+    term = env.command_manager.get_term(command_name)
+    angle = 2 * torch.pi * term.phase
+    amplitude = term.gait_amplitude
+    return torch.stack((amplitude * angle.sin(), 1 - amplitude + amplitude * angle.cos()), 1)
+
+
+def posture_episode_timeout(env):
+    term = env.command_manager.get_term("base_velocity")
+    duration = getattr(term, "episode_duration", env.cfg.episode_length_s)
+    return env.episode_length_buf * env.step_dt >= duration
+
+
+def terrain_tracking_tolerances(term):
+    table = term.command.new_tensor(term.cfg.terrain_tracking)
+    ratio, linear_floor, yaw_floor = table[term.table_terrain[term.task_ids]].unbind(1)
+    linear = term.command[:, :2].norm(dim=1)
+    yaw = term.command[:, 2].abs()
+    # 비정지 명령에서 완전 정지가 허용 오차를 통과하지 않도록 상한도 둡니다.
+    linear_tol = torch.maximum(ratio * linear, linear_floor)
+    yaw_tol = torch.maximum(ratio * yaw, yaw_floor)
+    return (
+        torch.where(linear >= 0.05, linear_tol.minimum(0.60 * linear), linear_tol),
+        torch.where(yaw >= 0.10, yaw_tol.minimum(0.60 * yaw), yaw_tol),
+    )
+
+
+class AdaptiveTerrainVelocityCommand(PostureDiagnosticVelocityCommand):
+    """자세 진단은 유지하고 속도·지형별 순간/주기/보행 성적을 분리합니다."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.sampler = IndependentTerrainTaskSampler(
+            self.sampler.tasks,
+            self.device,
+            cfg.lp_temperature,
+            cfg.exploration_fraction,
+            cfg.rehearsal_fraction,
+            cfg.score_ema,
+            task_contract={"command": cfg.to_dict(), "terrain": env.scene.terrain.cfg.terrain_generator.to_dict()},
+            capability_cfg=cfg.capability,
+            transition_cfg=cfg.transitions,
+        )
+        self.episode_duration = torch.full((self.num_envs,), cfg.ordinary_episode_s, device=self.device)
+        self.mastery_period = max(1, round(1 / (cfg.gait_frequency * env.step_dt)))
+        self.mastery_history = torch.zeros(self.num_envs, self.mastery_period, 3, device=self.device)
+        self.mastery_count = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self.mastery_command = torch.zeros_like(self.command)
+        for name in ("task_instant_sum", "task_cycle_sum", "task_gait_separate", "task_progress_sum"):
+            setattr(self, name, torch.zeros_like(self.task_score_sum))
+            self.sequence_scores[name] = torch.zeros_like(self.sequence_planned)
+
+    def _resample_command(self, env_ids):
+        super()._resample_command(env_ids)
+        ids = indices(self._env, env_ids)
+        stationary = self.sampler.group_ids[self.task_ids[ids]] == self.sampler.groups.index("stop")
+        long = stationary & (torch.rand(len(ids), device=self.device) < self.cfg.long_stop_probability)
+        self.episode_duration[ids] = torch.where(long, self.cfg.long_stop_episode_s, self.cfg.ordinary_episode_s)
+        # 정지 전용 과제는 초기 정착 후 전체 예정 구간으로 성적을 계산합니다.
+        resting = ids[stationary]
+        self.sequence_starts[resting, 0] = 0
+        self.sequence_ends[resting, 0] = self.episode_duration[resting]
+        self.sequence_planned[resting] = 0
+        self.sequence_planned[resting, 0] = (
+            self.episode_duration[resting] - self.cfg.score_settle_s
+        ) / self._env.step_dt
+
+    def _accumulate_capability_metrics(self, valid):
+        super()._accumulate_capability_metrics(valid)
+        from .signals import adaptive_support_state
+
+        data = self.robot.data
+        velocity = torch.cat((planar_velocity(data), yaw_velocity(data)[:, None]), 1)
+        linear_tol, yaw_tol = terrain_tracking_tolerances(self)
+        instant = (velocity[:, :2] - self.command[:, :2]).norm(dim=1) <= linear_tol
+        instant &= (velocity[:, 2] - self.command[:, 2]).abs() <= yaw_tol
+        stationary = stopped(self.command)
+        support = adaptive_support_state(self._env)
+        instant = torch.where(stationary, support["supported"], instant)
+
+        changed = (self.mastery_command != self.command).any(1)
+        discard = ~valid | changed
+        self.mastery_history[discard] = 0
+        self.mastery_count[discard] = 0
+        self.mastery_command.copy_(self.command)
+        self.mastery_history = torch.roll(self.mastery_history, -1, 1)
+        self.mastery_history[:, -1] = velocity * valid[:, None]
+        self.mastery_count = torch.where(valid, (self.mastery_count + 1).clamp_max(self.mastery_period), 0)
+        period = gait_period_steps(self)
+        if isinstance(period, torch.Tensor):
+            recent = torch.arange(self.mastery_period, device=self.device)[None] >= (
+                self.mastery_period - period[:, None]
+            )
+            mean = (self.mastery_history * recent[:, :, None]).sum(1) / period[:, None]
+        else:
+            mean = self.mastery_history.mean(1)
+        averaged = (mean[:, :2] - self.command[:, :2]).norm(dim=1) <= linear_tol
+        averaged &= (mean[:, 2] - self.command[:, 2]).abs() <= yaw_tol
+        averaged = torch.where(stationary, support["supported"], averaged)
+        averaged &= self.mastery_count >= period
+
+        cfg = self.command.new_tensor(self.cfg.terrain_gait)[self.table_terrain[self.task_ids]]
+        forces = self._env.scene["contact_forces"].data.net_forces_w_history.torch[:, :, self.contact_ids]
+        contacts = forces.norm(dim=-1).amax(1) > 3
+        gait = torch.ones_like(valid)
+        if self.cfg.walking:
+            expected, height = gait_reference(self)
+            ground = wheel_ground(self._env, self.wheel_ids)
+            clearance = data.body_pos_w.torch[:, self.wheel_ids, 2] - ground - 0.081
+            _, quality, _, _ = gait_scores(contacts, expected, clearance, height, height_scale=cfg[:, 2:3])
+            rolling = (data.joint_vel.torch[:, self.wheel_joint_ids].abs() * contacts).sum(1) * 0.081
+            rolling /= contacts.sum(1).clamp_min(1)
+            gait = (quality >= cfg[:, 0]) & (rolling <= cfg[:, 1])
+        gait = torch.where(stationary, support["supported"], gait)
+        linear_size = self.command[:, :2].square().sum(1)
+        linear_progress = (velocity[:, :2] * self.command[:, :2]).sum(1) / linear_size.clamp_min(1e-6)
+        yaw_progress = velocity[:, 2] * self.command[:, 2] / self.command[:, 2].square().clamp_min(1e-6)
+        # 역방향 이동은 음수로 누적해 되돌아간 만큼 진행 성적에서 뺍니다.
+        progress = torch.minimum(
+            torch.where(linear_size >= 0.05**2, linear_progress, 1.0),
+            torch.where(self.command[:, 2].abs() >= 0.10, yaw_progress, 1.0),
+        ).clamp(max=1)
+        progress = torch.where(stationary, support["supported"].float(), progress)
+        self._record_task_step(
+            {
+                "task_instant_sum": instant * valid,
+                "task_cycle_sum": averaged * valid,
+                "task_gait_separate": gait * valid,
+                "task_progress_sum": progress * valid,
+            }
+        )
+
+    def reset(self, env_ids=None):
+        ids = indices(self._env, env_ids)
+        result = super().reset(ids)
+        self.mastery_history[ids] = 0
+        self.mastery_count[ids] = 0
+        self.mastery_command[ids] = 0
+        for name in ("task_instant_sum", "task_cycle_sum", "task_gait_separate", "task_progress_sum"):
+            getattr(self, name)[ids] = 0
+        return result
+
+
+def adaptive_terrain_curriculum(env, env_ids, command_name="base_velocity"):
+    term = env.command_manager.get_term(command_name)
+    ids = indices(env, env_ids)
+    finished = ids[env.episode_length_buf[ids] > 0]
+    tasks = term.task_ids[finished].clone()
+    groups, terrains = term.sampler.group_ids[tasks], term.table_terrain[tasks]
+    planned = term.sequence_planned[finished]
+    anchor = (term.sequence_tasks[finished] == tasks[:, None]) & (planned > 0)
+
+    def primary(name, cycle=False):
+        periods = getattr(term, "sequence_cycle_periods", term.mastery_period)
+        if isinstance(periods, torch.Tensor):
+            periods = periods[finished]
+        expected = (planned - periods + 1).clamp_min(0) if cycle else planned
+        return ((term.sequence_scores[name][finished] * anchor).sum(1) / (expected * anchor).sum(1).clamp_min(1)).clamp(
+            0, 1
+        )
+
+    def worst(name):
+        rates = term.sequence_scores[name][finished] / planned.clamp_min(1)
+        return torch.where(planned > 0, rates, 1.0).amin(1).clamp(0, 1)
+
+    instant, cycle = primary("task_instant_sum"), primary("task_cycle_sum", cycle=True)
+    gait, exposure, progress = (
+        primary("task_gait_separate"),
+        primary("task_exposure_steps"),
+        primary("task_progress_sum"),
+    )
+    survived = ~env.termination_manager.terminated[finished]
+    if term.cfg.curriculum_enabled:
+        current = term.assigned_stages[finished, 0] == term.sampler.speed_stage[groups]
+        current &= term.assigned_stages[finished, 1] == term.sampler.terrain_stage_for(tasks)
+        term.sampler.update(tasks[current], primary("task_score_sum")[current], survived[current])
+        sequence_tasks = term.sequence_tasks[finished]
+        sequence_groups = term.sampler.group_ids[sequence_tasks]
+        valid_sequence = term.sequence_stages[finished, :, 0] == term.sampler.speed_stage[sequence_groups]
+        valid_sequence &= term.sequence_stages[finished, :, 1] == term.sampler.terrain_stage_for(sequence_tasks)
+        valid_sequence = (valid_sequence | (planned == 0)).all(1)
+        term.sampler.update_transitions(
+            tasks[valid_sequence],
+            worst("task_instant_sum")[valid_sequence],
+            survived[valid_sequence],
+            worst("task_gait_separate")[valid_sequence],
+            term.assigned_stages[finished][valid_sequence],
+            term.assigned_transition_stage[finished][valid_sequence],
+            term.sequence_crossed[finished][valid_sequence],
+        )
+        term.sampler.update_mastery(
+            tasks, instant, cycle, survived, exposure, gait, progress, term.assigned_stages[finished]
+        )
+        term.assign_tasks(ids)
+    result = {"disturbance_progress": term.disturbance_progress}
+    for group, name in enumerate(term.sampler.groups):
+        result[f"{name}/speed_stage"] = term.sampler.speed_stage[group].float()
+        result[f"{name}/terrain_stage"] = term.sampler.terrain_stage[group].float()
+        result[f"{name}/transition_stage"] = term.sampler.transition_stage[group].float()
+        for terrain, label in enumerate(("flat", "rough", "slope", "slope_inv")):
+            if terrain:
+                result[f"{name}/{label}_terrain_stage"] = term.sampler.terrain_stages[group, terrain].float()
+            selected = (groups == group) & (terrains == terrain)
+            if selected.any():
+                for metric, values in (
+                    ("instant_pass", instant),
+                    ("cycle_pass", cycle),
+                    ("gait_pass", gait),
+                    ("progress", progress),
+                    ("survival", survived.float()),
+                    ("terrain_exposure", exposure),
+                ):
+                    result[f"{name}/{label}/{metric}"] = values[selected].mean()
+    return result
+
+
+class RecoveryVelocityCommand(AdaptiveTerrainVelocityCommand):
+    """20초 안에서 일부 이동 과제의 마지막 4~8초를 자세 복원에 배분합니다."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        lo, hi = cfg.recovery_hold_range
+        minimum_end = cfg.ordinary_episode_s - hi
+        minimum_segment = (minimum_end - cfg.start_time_range[1]) / 4 - 2 * cfg.boundary_jitter_s
+        if not (0 < lo <= hi < cfg.ordinary_episode_s) or minimum_segment <= cfg.score_settle_s:
+            raise ValueError("복원 구간 이후에도 각 이동 명령을 평가할 시간이 필요합니다.")
+        if not 0 <= cfg.recovery_probability <= 1:
+            raise ValueError("복원 에피소드 비율은 0~1입니다.")
+        self.recovery_episode = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.recovery_hold_s = torch.zeros(self.num_envs, device=self.device)
+        self.stop_anchor = torch.zeros(self.num_envs, 2, device=self.device)
+        self.stop_heading = torch.zeros(self.num_envs, device=self.device)
+        self.stop_anchor_valid = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.stop_path = torch.zeros(self.num_envs, device=self.device)
+        self.stop_previous_xy = torch.zeros_like(self.stop_anchor)
+        names = (
+            "position_drift_m",
+            "heading_drift_rad",
+            "path_m",
+            "joint_outward_radps",
+            "geometry_outward_mps",
+        )
+        for name in names:
+            key = f"{self.diagnostic_prefix}_stop_{name}"
+            self.metrics[key] = torch.zeros(self.num_envs, device=self.device)
+            self.metric_denominators[key] = f"{self.diagnostic_prefix}_stop_steps"
+
+    def _resample_command(self, env_ids):
+        super()._resample_command(env_ids)
+        ids = indices(self._env, env_ids)
+        stationary = self.sampler.group_ids[self.task_ids[ids]] == self.sampler.groups.index("stop")
+        selected = ~stationary & (torch.rand(len(ids), device=self.device) < self.cfg.recovery_probability)
+        chosen = ids[selected]
+        hold = torch.empty(len(chosen), device=self.device).uniform_(*self.cfg.recovery_hold_range)
+        end = self.cfg.ordinary_episode_s - hold
+        first = self.sequence_starts[chosen, 0].clone()
+        ratio = (end - first) / (self.cfg.motion_end_s - first)
+        self.sequence_starts[chosen] = first[:, None] + (self.sequence_starts[chosen] - first[:, None]) * ratio[:, None]
+        self.sequence_ends[chosen] = first[:, None] + (self.sequence_ends[chosen] - first[:, None]) * ratio[:, None]
+        # 실제로 사용하던 슬롯만 재계산합니다. 과제·전환 수·지형·속도는 유지합니다.
+        active = self.sequence_planned[chosen] > 0
+        self.sequence_planned[chosen] = (
+            (self.sequence_ends[chosen] - self.sequence_starts[chosen] - self.cfg.score_settle_s).clamp_min(0)
+            * active
+            / self._env.step_dt
+        )
+        self.planned_steps[chosen] = self.sequence_planned[chosen].sum(1)
+        self.recovery_episode[ids] = selected
+        self.recovery_hold_s[ids] = self.cfg.ordinary_episode_s - self.cfg.motion_end_s
+        self.recovery_hold_s[chosen] = hold
+
+    def _update_metrics(self):
+        super()._update_metrics()
+        from .signals import nominal_wheel_xy_tensor, wheel_centers_body_velocity_xy, wheel_centers_body_xy
+
+        data = self.robot.data
+        settled = (
+            (self._env.episode_length_buf > 0) & stopped(self.command) & (self.segment_age > self.cfg.ramp_time + 0.5)
+        )
+        xy = data.root_link_pos_w.torch[:, :2]
+        forward = quat_apply(data.root_link_quat_w.torch, xy.new_tensor([[1.0, 0.0, 0.0]]).expand(self.num_envs, -1))
+        heading = torch.atan2(forward[:, 1], forward[:, 0])
+        new = settled & ~self.stop_anchor_valid
+        self.stop_anchor[new], self.stop_heading[new] = xy[new], heading[new]
+        self.stop_previous_xy[new] = xy[new]
+        self.stop_path[new] = 0
+        self.stop_path += (xy - self.stop_previous_xy).norm(dim=1) * settled
+        self.stop_previous_xy.copy_(xy)
+        self.stop_anchor_valid.copy_(settled)
+        angles = heading - self.stop_heading
+        q = data.joint_pos.torch[:, self.leg_ids] - data.default_joint_pos.torch[:, self.leg_ids]
+        qd = data.joint_vel.torch[:, self.leg_ids]
+        local = wheel_centers_body_xy(data, self.wheel_ids)
+        velocity = wheel_centers_body_velocity_xy(data, self.wheel_ids)
+        outward = (local - nominal_wheel_xy_tensor(self, local)).sign() * velocity
+        values = {
+            "position_drift_m": (xy - self.stop_anchor).norm(dim=1),
+            "heading_drift_rad": torch.atan2(angles.sin(), angles.cos()).abs(),
+            "path_m": self.stop_path,
+            "joint_outward_radps": (q.sign() * qd).clamp_min(0).mean(1),
+            "geometry_outward_mps": outward.clamp_min(0).mean((1, 2)),
+        }
+        # 위 super가 stop_steps를 이미 증가시켰으므로 분모를 다시 더하지 않습니다.
+        for name, value in values.items():
+            self.metrics[f"{self.diagnostic_prefix}_stop_{name}"] += value * settled
+
+    def reset(self, env_ids=None):
+        ids = indices(self._env, env_ids)
+        result = super().reset(ids)
+        self.stop_anchor_valid[ids] = False
+        self.stop_path[ids] = 0
+        return result
+
+
+def command_gait_frequency(command, nominal, frequency_range, speed_range):
+    """각 발 위치에서 필요한 평면 속력으로 clock 주파수를 정합니다 [Hz]."""
+    vx, vy, yaw = command.unbind(-1)
+    local_x = vx[..., None] - yaw[..., None] * nominal[:, 1]
+    local_y = vy[..., None] + yaw[..., None] * nominal[:, 0]
+    speed = torch.stack((local_x, local_y), -1).norm(dim=-1).amax(-1)
+    fraction = ((speed - speed_range[0]) / (speed_range[1] - speed_range[0])).clamp(0, 1)
+    return frequency_range[0] + fraction * (frequency_range[1] - frequency_range[0])
+
+
+class SensorVelocityCommand(RecoveryVelocityCommand):
+    """센서 PPO용: 가변 주기, 이중 지지에서 정지, 상한 경험과 추정 진단."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        from s10_locomotion.assets.stage1_model import nominal_wheel_xy
+
+        if not (0.5 < cfg.duty_factor < 1):
+            raise ValueError("정지 전 이중 지지를 확보하려면 duty가 0.5보다 커야 합니다.")
+        if not (0 < cfg.gait_frequency_range[0] <= cfg.gait_frequency_range[1]):
+            raise ValueError("보행 주파수 범위가 잘못되었습니다.")
+        if not (0 <= cfg.gait_speed_range[0] < cfg.gait_speed_range[1]) or cfg.frequency_filter_s <= 0:
+            raise ValueError("주파수 전환 속도 범위 또는 평활화 시간이 잘못되었습니다.")
+        if cfg.gait_frequency_range[0] != cfg.gait_frequency or not 0 <= cfg.capability["frontier_fraction"] <= 1:
+            raise ValueError("기본 주기 또는 frontier 경험 비율이 잘못되었습니다.")
+        self.nominal_xy = self.command.new_tensor(nominal_wheel_xy())
+        self.gait_frequency = torch.full_like(self.phase, cfg.gait_frequency)
+        self.posture_settle_age = torch.zeros_like(self.phase)
+        if cfg.walking:
+            self.posture_blend = torch.zeros_like(self.phase)
+        self.sequence_cycle_periods = torch.full_like(self.sequence_planned, self.mastery_period)
+        self.sampler = FrontierTerrainTaskSampler(
+            self.sampler.tasks,
+            self.device,
+            cfg.lp_temperature,
+            cfg.exploration_fraction,
+            cfg.rehearsal_fraction,
+            cfg.score_ema,
+            task_contract={"command": cfg.to_dict(), "terrain": env.scene.terrain.cfg.terrain_generator.to_dict()},
+            capability_cfg=cfg.capability,
+            transition_cfg=cfg.transitions,
+        )
+        for name in ("gait_frequency_hz", "gait_amplitude", "posture_settle_blend"):
+            self.metrics[name] = torch.zeros(self.num_envs, device=self.device)
+
+    def frequency_for(self, command):
+        if not self.cfg.walking:
+            return torch.full_like(command[..., 0], self.cfg.gait_frequency)
+        return command_gait_frequency(
+            command, self.nominal_xy, self.cfg.gait_frequency_range, self.cfg.gait_speed_range
+        )
+
+    def _resample_command(self, env_ids):
+        super()._resample_command(env_ids)
+        ids = indices(self._env, env_ids)
+        frequency = self.frequency_for(self.sequence_targets[ids])
+        self.sequence_cycle_periods[ids] = (1 / (frequency * self._env.step_dt)).round().clamp_min(1)
+
+    def _advance_gait(self):
+        dt = self._env.step_dt
+        rest = stopped(self.command)
+        if not self.cfg.walking:
+            super()._advance_gait()
+        else:
+            # clock의 속도만 연속 변경합니다. 이동 명령 변경 때 위상을 재설정하지 않습니다.
+            restart = ~rest & self.start_ready & (self.gait_amplitude <= 0)
+            chosen = (torch.rand_like(self.phase) >= 0.5).float() * 0.5
+            self.phase = torch.where(restart, chosen, self.phase)
+            self.start_ready &= rest
+            alpha = 1 - torch.exp(self.phase.new_tensor(-dt / self.cfg.frequency_filter_s))
+            self.gait_frequency.lerp_(self.frequency_for(self.command), alpha)
+            half_phase = self.phase.remainder(0.5)
+            # duty 경계도 높이/접촉 보상과 정확히 같은 판정을 사용합니다.
+            double_support = gait_reference(self)[0].all(1)
+            desired_amplitude = (~rest | ~double_support).float()
+            change = dt / self.cfg.gait_transition_time
+            self.gait_amplitude += (desired_amplitude - self.gait_amplitude).clamp(-change, change)
+            step = dt * self.gait_frequency * torch.where(rest, 1.0, self.gait_amplitude)
+            # 스윙 중 정지 명령이면 다음 이중 지지까지 진행한 뒤 phase를 고정합니다.
+            step = torch.where(rest & ~double_support, torch.minimum(step, 0.5 - half_phase), step)
+            step = torch.where(rest & double_support, 0.0, step)
+            self.phase = (self.phase + step).remainder(1.0)
+            self.rest_age = torch.where(rest, self.rest_age + dt, 0.0)
+            self.is_standing_env[:] = rest & (self.gait_amplitude <= 0)
+            self.start_ready |= (self.rest_age >= self.cfg.confirmed_rest_time) & (self.gait_amplitude <= 0)
+        settled = rest & (self.gait_amplitude <= 0)
+        self.posture_settle_age = torch.where(settled, self.posture_settle_age + dt, 0.0)
+        if self.cfg.walking:
+            self.posture_blend = torch.where(
+                settled,
+                (self.posture_settle_age / self.cfg.posture_settle_s).clamp(0, 1),
+                torch.minimum(self.posture_blend, 1 - self.gait_amplitude),
+            )
+
+    def _update_metrics(self):
+        super()._update_metrics()
+        self.metrics["gait_frequency_hz"] = self.gait_frequency
+        self.metrics["gait_amplitude"] = self.gait_amplitude
+        self.metrics["posture_settle_blend"] = getattr(
+            self, "posture_blend", (self.posture_settle_age / self.cfg.posture_settle_s).clamp(0, 1)
+        )
+
+    def estimator_context(self):
+        rest = stopped(self.command)
+        moving = ~rest
+        transition = (self.segment_age < self.cfg.estimator_transition_s) | (
+            self.cfg.walking & (self.gait_amplitude > 0) & (self.gait_amplitude < 0.999)
+        )
+        turn = moving & (self.command[:, 2].abs() >= 0.10)
+        terrain = self.table_terrain[self.task_ids]
+        speed = self.command[:, :2].norm(dim=1)
+        edges = self.cfg.estimator_speed_bins
+        return {
+            "stop": rest,
+            "straight": moving & ~turn,
+            "turn": turn,
+            "transition": transition,
+            **{name: terrain == i for i, name in enumerate(("flat", "rough", "slope", "slope_inv"))},
+            "speed_low": speed < edges[0],
+            "speed_mid": (speed >= edges[0]) & (speed < edges[1]),
+            "speed_high": speed >= edges[1],
+        }
+
+    def reset(self, env_ids=None):
+        ids = indices(self._env, env_ids)
+        result = super().reset(ids)
+        self.gait_frequency[ids] = self.cfg.gait_frequency
+        self.posture_settle_age[ids] = 0
+        if self.cfg.walking:
+            self.posture_blend[ids] = 0
         return result

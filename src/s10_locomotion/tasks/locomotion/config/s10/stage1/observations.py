@@ -1,6 +1,20 @@
-"""교사 전용 접촉 관측. 학생의 policy/추정기에는 연결하지 않습니다."""
+"""보행 clock과 교사 전용 접촉 관측. 접촉값은 학생 입력에 연결하지 않습니다."""
+
+import torch
 
 from isaaclab.utils.math import quat_apply_inverse
+
+
+def amplitude_gait_observation(env, command_name="base_velocity"):
+    """진폭을 원점으로 축소합니다. 반 주기 이동은 모든 진폭에서 부호 반전입니다."""
+    term = env.command_manager.get_term(command_name)
+    angle = 2 * torch.pi * term.phase
+    return term.gait_amplitude[:, None] * torch.stack((angle.sin(), angle.cos()), dim=1)
+
+
+def gait_frequency_observation(env, command_name="base_velocity"):
+    """가변 clock의 현재 주파수 [Hz]. 지형·접촉 정답은 포함하지 않습니다."""
+    return env.command_manager.get_term(command_name).gait_frequency[:, None]
 
 
 def wheel_contacts(env):
