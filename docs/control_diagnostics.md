@@ -145,3 +145,61 @@ URDF 순기구학의 좌우 바퀴 중심 간격은 앞/뒤 모두 **0.362382 m*
 ```bash
 env -u PYTHONPATH uv run --locked python -c 'import json; from s10_locomotion.turn_diagnostic import stance_geometry; print(json.dumps(stance_geometry(), indent=2))'
 ```
+
+## 4. v12 회전 재배치·정지 자세의 원인 기록
+
+기존 모델을 그대로 재생하면서 다리의 정책 목표와 실제 응답을 기록합니다. 재학습이나 PD·보상 변경은 없습니다.
+사용자 재생과 별개로 이번 계측 수정에서는 학습·물리 시뮬레이션·정책 추론을 실행하지 않습니다.
+
+```bash
+cd /home/noh/s10/s10_locomotion
+env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
+  --task Research-S10-Stage1V12-Drive-Teacher \
+  --checkpoint logs/rsl_rl/s10_stage1_drive_v12_teacher/2026-12-12_14-41-55/model_4999.pt
+```
+
+평지에서 시작해 다음 순서로 대략 90초 기록합니다. 전후진은 Shift 없이 낮은 속도로 짧게 움직여
+평지 근처에 머물고, 회전에서는 I/K를 누르지 않습니다. 같은 실행에서의 순차 비교이며 독립 초기 조건 비교는 아닙니다.
+
+| 순서 | 조작 | 유지 시간 |
+|---|---|---:|
+| 1 | 아무 키도 누르지 않음 | 10초 |
+| 2 | I: 전진 | 4초 |
+| 3 | 키를 놓고 정지 | 5초 |
+| 4 | K: 후진 | 4초 |
+| 5 | 키를 놓고 정지 | 5초 |
+| 6 | Shift+U: 제자리 좌회전 | 10초 |
+| 7 | 키를 놓고 정지 | 10초 |
+| 8 | Shift+O: 제자리 우회전 | 10초 |
+| 9 | 키를 놓고 정지 | 30초 |
+
+Esc로 종료하면 `results/play_control/<실행시각>/`에 자동 저장됩니다. 분석에는 폴더 경로만 알려주면 됩니다.
+실제 명령·시간은 CSV로 확인하므로 손으로 정밀하게 시간을 맞출 필요는 없습니다.
+
+추가 기록과 단위:
+
+- `action_leg_<leg>_<joint>`: 이번 정책의 다리 출력, 액션 wrapper clip 전 무차원 값.
+- `q_target_before_*`: action 전의 이전 처리 목표각 [rad]. `q_*`, `q_error_*`, `qd_before_*`는
+  같은 action 전 실제각·기본자세 오차·실제 관절속도 [rad, rad, rad/s]입니다.
+- `q_target_*`: 이번 action을 scale·기본각 offset·clip 처리한 목표각 [rad], **액추에이터 지연 전**입니다.
+- `q_after_*`, `qd_after_*`: 같은 action 뒤 실제각·실제 관절속도 [rad, rad/s].
+- `q_tracking_error_*`: 이번 지연 전 목표각에서 동작 후 실제각을 뺀 값 [rad].
+  지연·위치 바이어스를 적용한 모터 내부 PD 오차와 동일하다고 해석하지 않습니다.
+- `leg_torque_request_*`, `leg_torque_output_*`: 다리 요청·출력 토크 [Nm], 마지막 물리 substep입니다.
+  출력에는 토크 제한과 모터 강도가 반영되므로 요청과 출력 차이를 제한 효과 하나로만 해석하지 않습니다.
+- `wheel_position_body_<leg>_<x|y|z>`: action 전, 몸통 root link 기준 바퀴 링크 원점 [m].
+  접촉점이나 wheel COM이 아닙니다. 링크 좌표가 없는 환경에서는 NaN으로 기록합니다.
+- `contact_force_body_<leg>_<x|y|z>`: action 전 마지막 센서 표본의 몸통 좌표계 접촉력 [N].
+  기존 `contact_before_*`는 이력 최대치 기준 판정이라 두 값의 시간 집계 방식은 다릅니다.
+
+`leg=fl/fr/hl/hr`, `joint=hipx/hipy/knee`입니다. 다리 토크는 바퀴가 섞이지 않도록 native joint ID로 읽습니다.
+reset 행의 action 후 값은 NaN입니다. 계측은 관측 이력·액션 처리·지연 버퍼를 추가 갱신하지 않습니다.
+
+새 CSV에는 종료 시 `leg_tracking.png`(기본각·목표각·실제각), `leg_torque.png`(요청·출력),
+`wheel_positions.png`(몸통 기준 바퀴 XYZ)가 추가됩니다. 기존 네 속도 그래프는 유지합니다.
+Live Plots에서도 `fl_hipx_rad`, `fl_hipx_torque_Nm`, `fl_wheel_position_body_m` 등의 항목을 펼칠 수 있습니다.
+키보드 재생의 회전 요약은 명령 유지 시간이 ramp+0.5초를 넘은 표본을 사용합니다.
+전용 기준 진단의 명시적인 `diagnostic_settled` 판정은 그대로 따릅니다.
+
+해석 순서는 회전에서 목표각이 먼저 변하는지, 목표를 유지하는데 실제각이 밀리는지,
+관절 하중이 누적되다 재배치 후 줄어드는지입니다. 이 로그만으로 마찰·PD 중 하나를 원인으로 확정하지 않습니다.

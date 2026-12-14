@@ -33,7 +33,7 @@ def curriculum_state(env):
         "terrain_types": terrain.terrain_types.detach().cpu().clone(),
         "terrain_size": tuple(terrain.cfg.terrain_generator.size),
     }
-    if env.cfg.stage1_revision in (8, 9, 10):
+    if env.cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14):
         state["learning_role"] = env.cfg.learning_role
         state["task_sampler"] = term.sampler.state_dict()
     return state
@@ -49,7 +49,10 @@ def validate_curriculum_state(env, state):
         for name in ("velocity_source", "velocity_history_length"):
             if state.get(name) != getattr(env.cfg, name):
                 raise ValueError("추정/Oracle 종류 또는 히스토리 길이가 다른 체크포인트입니다.")
-    if env.cfg.stage1_revision in (8, 9, 10) and state.get("learning_role") != env.cfg.learning_role:
+    if (
+        env.cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14)
+        and state.get("learning_role") != env.cfg.learning_role
+    ):
         raise ValueError("교사/학생 체크포인트의 역할이 다릅니다.")
     for field in PROGRESS_FIELDS:
         value = state["progress"][field]
@@ -66,7 +69,7 @@ def restore_progress(env, state):
     for name, value in state["progress"].items():
         if name in PROGRESS_FIELDS:
             setattr(term, name, float(value))
-    if env.cfg.stage1_revision in (9, 10):
+    if env.cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
         from s10_locomotion.task_curriculum import build_tasks
 
         groups = tuple(dict.fromkeys(t.group for t in build_tasks(term.cfg.walking)))
@@ -77,13 +80,27 @@ def restore_progress(env, state):
             raise ValueError(f"명령 종류별 v{env.cfg.stage1_revision} 상한 정보가 없습니다.")
         if speed.dtype != torch.long or terrain.dtype != torch.long or (speed < 0).any() or (speed > stages).any():
             raise ValueError(f"명령 종류별 v{env.cfg.stage1_revision} 상한 정보가 잘못되었습니다.")
-        if (terrain < 0).any() or (terrain > speed).any():
+        if (terrain < 0).any() or (env.cfg.stage1_revision not in (12, 13, 14) and (terrain > speed).any()):
             raise ValueError(f"v{env.cfg.stage1_revision} 지형 난도 정보가 잘못되었습니다.")
+        if env.cfg.stage1_revision in (12, 13, 14):
+            by_terrain = sampler.get("terrain_stages")
+            if (
+                not isinstance(by_terrain, torch.Tensor)
+                or by_terrain.shape != (len(groups), 4)
+                or by_terrain.dtype != torch.long
+                or (by_terrain < 0).any()
+                or (by_terrain >= len(term.cfg.capability["terrain_levels"])).any()
+                or by_terrain[:, 0].any()
+                or not torch.equal(terrain, by_terrain.amax(1))
+            ):
+                raise ValueError(f"v{env.cfg.stage1_revision} 지형 종류별 상한 정보가 잘못되었습니다.")
+            if hasattr(term, "sampler"):
+                term.sampler.terrain_stages.copy_(by_terrain.to(env.device))
         term.keyboard_speed_stages = dict(zip(groups, speed.tolist(), strict=True))
         if hasattr(term, "sampler"):
             term.sampler.speed_stage.copy_(speed.to(env.device))
             term.sampler.terrain_stage.copy_(terrain.to(env.device))
-        if env.cfg.stage1_revision == 10:
+        if env.cfg.stage1_revision in (10, 101, 11, 12, 13, 14):
             transition = sampler.get("transition_stage")
             if (
                 not isinstance(transition, torch.Tensor)
@@ -91,6 +108,7 @@ def restore_progress(env, state):
                 or transition.dtype != torch.long
                 or (transition < 0).any()
                 or (transition > speed).any()
+                or (env.cfg.stage1_revision in (12, 13, 14) and (transition > term.cfg.transitions["stages"]).any())
             ):
                 raise ValueError("명령 종류별 v10 전환 난도 정보가 잘못되었습니다.")
             if hasattr(term, "sampler") and hasattr(term.sampler, "transition_stage"):
@@ -130,7 +148,7 @@ class S10OnPolicyRunner(OnPolicyRunner):
             raise ValueError("저장된 지형 레벨 범위가 잘못되었습니다.")
         if not ((types >= 0) & (types < generator.num_cols)).all():
             raise ValueError("저장된 지형 종류 범위가 잘못되었습니다.")
-        if env.cfg.stage1_revision in (8, 9, 10):
+        if env.cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14):
             env.command_manager.get_term("base_velocity").sampler.validate_state_dict(state.get("task_sampler"))
         infos = super().load(path, load_cfg, strict, map_location)
         if (infos or {}).get("s10_actor_initialization"):
@@ -140,13 +158,13 @@ class S10OnPolicyRunner(OnPolicyRunner):
         for name in WINDOW_FIELDS:
             getattr(term, name).copy_(state["windows"][name].to(env.device))
         term.bad_windows = list(state["bad_windows"])
-        if env.cfg.stage1_revision in (8, 9, 10):
+        if env.cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14):
             term.sampler.load_state_dict(state["task_sampler"])
         terrain.terrain_levels.copy_(levels.to(env.device))
         terrain.terrain_types.copy_(types.to(env.device))
         terrain.env_origins[:] = terrain.terrain_origins[terrain.terrain_levels, terrain.terrain_types]
         # 물리 상태 자체는 복원하지 않습니다. 복원한 지형 위에서 새 에피소드를 시작합니다.
-        if env.cfg.stage1_revision in (9, 10):
+        if env.cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
             env.episode_length_buf.zero_()  # 생성 중의 미완료 에피소드를 실패 통계에 넣지 않습니다.
         self.env.reset()
         print(f"S10 v{env.cfg.stage1_revision}: 커리큘럼·지형 복원. 물리 에피소드는 새로 시작합니다.")
@@ -182,15 +200,119 @@ def initialize_walking_actor(runner, checkpoint):
     print("v5 Walk Actor 초기화 완료. Critic·optimizer·iteration·커리큘럼은 새 상태입니다.")
 
 
+def initialize_v10_1_teacher(runner, checkpoint):
+    """같은 모드 v10 Teacher의 Actor/Critic/분포와 숙달 단계만 이전합니다."""
+    return _initialize_posture_teacher(runner, checkpoint, target_revision=101, source_revisions=(10,), label="v10_1")
+
+
+def initialize_v11_teacher(runner, checkpoint):
+    """같은 모드 v10/v10_1 Teacher에서 v11 새 실험을 초기화합니다."""
+    return _initialize_posture_teacher(runner, checkpoint, target_revision=11, source_revisions=(10, 101), label="v11")
+
+
+def _initialize_posture_teacher(runner, checkpoint, *, target_revision, source_revisions, label):
+    env = runner.env.unwrapped
+    if env.cfg.stage1_revision != target_revision or env.cfg.learning_role != "teacher":
+        raise ValueError(f"{label} Teacher 전용 초기화입니다.")
+    path = Path(checkpoint).expanduser().resolve(strict=True)
+    saved = torch.load(path, weights_only=True, map_location="cpu")
+    source = (saved.get("infos") or {}).get("s10_curriculum")
+    if (
+        not isinstance(source, dict)
+        or source.get("revision") not in source_revisions
+        or source.get("learning_role") != "teacher"
+    ):
+        raise ValueError(f"{label} 초기화에는 같은 모드의 지원되는 이전 Teacher 체크포인트가 필요합니다.")
+    # 동일한 v10 관측/행동 계약을 확인하되 원본 체크포인트는 변경하지 않습니다.
+    state = dict(source, revision=target_revision)
+    validate_curriculum_state(env, state)
+    term = env.command_manager.get_term("base_velocity")
+    fresh = term.sampler.state_dict()
+    for name in ("speed_stage", "terrain_stage", "transition_stage"):
+        fresh[name] = source["task_sampler"][name]
+    term.sampler.validate_state_dict(fresh)
+    models = (
+        (runner.alg.get_policy(), "actor_state_dict"),
+        (runner.alg.critic, "critic_state_dict"),
+    )
+    for model, name in models:
+        current, weights = model.state_dict(), saved[name]
+        if weights.keys() != current.keys() or any(
+            weights[k].shape != v.shape or weights[k].dtype != v.dtype for k, v in current.items()
+        ):
+            raise ValueError(f"호환되지 않는 {name}: 관측/행동/분포 구조를 확인하세요.")
+        if any(not torch.isfinite(value).all() for value in weights.values()):
+            raise ValueError(f"{name}에 NaN/Inf가 있습니다.")
+    # optimizer/iteration/RND는 로드하지 않습니다. 분포는 Actor state_dict에 포함됩니다.
+    for model, name in models:
+        model.load_state_dict(saved[name], strict=True)
+        if any(not torch.equal(v.detach().cpu(), saved[name][k]) for k, v in model.state_dict().items()):
+            raise RuntimeError(f"{name} 복원이 일치하지 않습니다.")
+    term.sampler.load_state_dict(fresh)
+    restore_progress(env, state)
+    runner.current_learning_iteration = 0
+    runner._actor_initialized_for_new_training = True
+    runner.actor_initialization = {
+        "checkpoint": str(path),
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+        "source_iteration": int(saved["iter"]),
+        "source_revision": source["revision"],
+        "target_revision": target_revision,
+        "actor_only": False,
+        "critic_restored": True,
+        "optimizer_restored": False,
+        "mastery_stages_restored": True,
+    }
+    # 새로운 평가 창/LP 통계에서 시작하며 미완료 초기 에피소드는 점수에 넣지 않습니다.
+    env.episode_length_buf.zero_()
+    runner.env.reset()
+    print(f"{label}: 이전 Actor/Critic/분포 및 숙달 단계 복원. optimizer/iteration/평가 통계는 새 상태입니다.")
+
+
 def create_training_runner(env, agent_cfg, log_dir=None):
     from isaaclab_rl.rsl_rl import create_rsl_rl_runner
 
-    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (8, 9, 10):
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) == 14:
+        if getattr(agent_cfg, "finetune_checkpoint", None) or getattr(agent_cfg, "actor_initial_checkpoint", None):
+            raise ValueError("v14는 새 추정 Actor로 처음부터 학습합니다. 이전 모델 초기화를 제거하세요.")
+        runner = SensorTrainingRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+        runner.alg.velocity_context_provider = env.unwrapped.command_manager.get_term("base_velocity").estimator_context
+        from s10_locomotion.training_logging import configure_training_console
+
+        configure_training_console(runner.logger, revision=14)
+        return runner
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (8, 9, 10, 101, 11, 12, 13, 14):
+        if env.unwrapped.cfg.stage1_revision in (12, 13, 14) and getattr(agent_cfg, "finetune_checkpoint", None):
+            raise ValueError(
+                f"v{env.unwrapped.cfg.stage1_revision}는 처음부터 학습합니다. "
+                "이전 버전 finetune_checkpoint를 제거하세요."
+            )
+        # v11은 기본 랜덤 초기화입니다. 명시적으로 이전 교사를 지정한 경우에만
+        # 미세조정 학습률과 모델 이전을 선택합니다. 실제 값은 agent.yaml에도 저장됩니다.
+        if (
+            env.unwrapped.cfg.stage1_revision == 11
+            and env.unwrapped.cfg.learning_role == "teacher"
+            and getattr(agent_cfg, "finetune_checkpoint", None)
+        ):
+            if agent_cfg.resume:
+                raise ValueError("이전 버전 초기화와 같은 버전 resume은 동시에 사용할 수 없습니다.")
+            agent_cfg.algorithm.learning_rate = agent_cfg.finetune_learning_rate
         runner = V8TrainingRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
-        if env.unwrapped.cfg.stage1_revision in (9, 10):
+        if env.unwrapped.cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
             from s10_locomotion.training_logging import configure_training_console
 
             configure_training_console(runner.logger, revision=env.unwrapped.cfg.stage1_revision)
+        if env.unwrapped.cfg.stage1_revision in (101, 11) and env.unwrapped.cfg.learning_role == "teacher":
+            revision = env.unwrapped.cfg.stage1_revision
+            label = "v10_1" if revision == 101 else "v11"
+            checkpoint = getattr(agent_cfg, "finetune_checkpoint", None)
+            if checkpoint and agent_cfg.resume:
+                raise ValueError("이전 버전 초기화와 같은 버전 resume은 동시에 사용할 수 없습니다.")
+            if checkpoint:
+                initialize = initialize_v10_1_teacher if revision == 101 else initialize_v11_teacher
+                initialize(runner, checkpoint)
+            elif revision == 101 and not agent_cfg.resume:
+                raise ValueError(f"{label} Teacher에는 agent.finetune_checkpoint=/경로/model.pt가 필요합니다.")
         return runner
     if getattr(env.unwrapped.cfg, "stage1_revision", None) in (5, 6, 7):
         initial_actor = getattr(agent_cfg, "actor_initial_checkpoint", None)
@@ -201,6 +323,20 @@ def create_training_runner(env, agent_cfg, log_dir=None):
             initialize_walking_actor(runner, initial_actor)
         return runner
     return create_rsl_rl_runner(env, agent_cfg, log_dir)
+
+
+class SensorTrainingRunner(S10OnPolicyRunner):
+    """교사·학생 초기화와 분리된 직접 PPO. 같은 v14 체크포인트만 resume합니다."""
+
+    def load(self, path, load_cfg=None, strict=True, map_location=None):
+        infos = super().load(path, load_cfg, strict, map_location)
+        self.current_learning_iteration += 1
+        return infos
+
+    def learn(self, num_learning_iterations, init_at_random_ep_len=False):
+        if init_at_random_ep_len:
+            raise ValueError("커리큘럼은 완전한 에피소드로 평가합니다. init_at_random_ep_len=False를 사용하세요.")
+        return super().learn(num_learning_iterations, init_at_random_ep_len=False)
 
 
 def install_training_runner():
@@ -224,7 +360,7 @@ class S10PlaybackRunner(OnPolicyRunner):
 def create_playback_runner(env, agent_cfg, log_dir=None):
     from isaaclab_rl.rsl_rl import create_rsl_rl_runner
 
-    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (8, 9, 10):
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (8, 9, 10, 101, 11, 12, 13, 14):
         return V8PlaybackRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     if getattr(env.unwrapped.cfg, "stage1_revision", None) == 7:
         return S10PlaybackRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
@@ -281,7 +417,17 @@ def preflight_student_training(argv):
     args, remaining = parser.parse_known_args(argv)
     if (
         not args.task
-        or not args.task.startswith(("Research-S10-Stage1V8-", "Research-S10-Stage1V9-", "Research-S10-Stage1V10-"))
+        or not args.task.startswith(
+            (
+                "Research-S10-Stage1V8-",
+                "Research-S10-Stage1V9-",
+                "Research-S10-Stage1V10-",
+                "Research-S10-Stage1V10_1-",
+                "Research-S10-Stage1V11-",
+                "Research-S10-Stage1V12-",
+                "Research-S10-Stage1V13-",
+            )
+        )
         or not args.task.endswith("-Student")
     ):
         return
@@ -349,7 +495,7 @@ class V8PlaybackRunner(OnPolicyRunner):
             selected = {"actor": True, "critic": False, "optimizer": False, "iteration": False}
         infos = super().load(path, selected, strict, map_location)
         env = self.env.unwrapped
-        if env.cfg.stage1_revision in (9, 10):
+        if env.cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
             restore_progress(env, (saved.get("infos") or {})["s10_curriculum"])
             term = env.command_manager.get_term("base_velocity")
             if hasattr(term, "sampler"):

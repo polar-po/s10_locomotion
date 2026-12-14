@@ -33,7 +33,8 @@ def telemetry_fixture(output=None):
     term.diagnostic_settled = True
     term.vel_command_b[:] = torch.tensor([[0, 0, 0.4]])
     wheel = SimpleNamespace(processed_actions=torch.zeros(1, 4), base_velocity=torch.zeros(1, 4))
-    env.action_manager.get_term = lambda _: wheel
+    leg = SimpleNamespace(processed_actions=env.scene["robot"].data.default_joint_pos.torch[:, term.leg_ids].clone())
+    env.action_manager.get_term = lambda name: {"joint_vel": wheel, "joint_pos": leg}[name]
     robot = env.scene["robot"]
     robot.actuators.computed_effort = tensor_view(torch.zeros(1, 16))
     env.reward_manager = SimpleNamespace(
@@ -80,7 +81,19 @@ def test_reset_rows_cannot_be_misread_as_a_response_and_keep_csv_schema(tmp_path
     recorder.close()
     rows = list(csv.DictReader((recorder.output / "trace.csv").open()))
     assert len(rows) == 2
-    for column in ("yaw_after", "wheel_target_fl", "wheel_after_fl", "torque_request_fl", "reward_tracking"):
+    for column in (
+        "yaw_after",
+        "wheel_target_fl",
+        "wheel_after_fl",
+        "torque_request_fl",
+        "reward_tracking",
+        "q_target_fl_hipx",
+        "q_after_fl_hipx",
+        "q_tracking_error_fl_hipx",
+        "qd_after_fl_hipx",
+        "leg_torque_request_fl_hipx",
+        "leg_torque_output_fl_hipx",
+    ):
         assert math.isnan(float(rows[0][column]))
         assert math.isfinite(float(rows[1][column]))
     assert math.isfinite(float(rows[0]["body_true_vx"]))
@@ -89,8 +102,70 @@ def test_reset_rows_cannot_be_misread_as_a_response_and_keep_csv_schema(tmp_path
     assert summary["reset_rows"] == 1
     assert summary["directions"]["left"]["samples"] == 1
     assert summary["estimation_by_actual_body_xy_speed_mps"]["0.3..inf"]["rmse_body_mps"]["vx"] == pytest.approx(0.01)
-    for image in ("control.png", "tracking.png", "torque.png", "estimation.png"):
+    for image in (
+        "control.png",
+        "tracking.png",
+        "torque.png",
+        "estimation.png",
+        "leg_tracking.png",
+        "leg_torque.png",
+        "wheel_positions.png",
+    ):
         assert (recorder.output / image).stat().st_size > 100
+
+
+def test_leg_targets_and_torques_follow_native_joint_order_and_copy_pre_action_state():
+    env, term, _, obs, policy, recorder = telemetry_fixture()
+    robot = env.scene["robot"]
+    leg = env.action_manager.get_term("joint_pos")
+    # native 관절은 다리마다 hipx/hipy/knee/wheel 순서입니다. 앞 12개로 자르면 바퀴가 섞입니다.
+    robot.data.joint_pos.torch[:] = torch.arange(16).reshape(1, 16) * 0.1
+    robot.data.joint_vel.torch[:] = torch.arange(16).reshape(1, 16) * 0.2
+    leg.processed_actions[:] = torch.arange(12).reshape(1, 12) + 2.0
+    recorder.begin(obs, torch.arange(16).reshape(1, 16).float(), policy)
+    robot.data.joint_pos.torch.add_(0.5)
+    robot.data.joint_vel.torch.add_(0.7)
+    leg.processed_actions.add_(1.0)
+    robot.actuators.computed_effort.torch[:] = torch.arange(16).reshape(1, 16) + 20
+    robot.actuators.applied_effort.torch[:] = torch.arange(16).reshape(1, 16) + 10
+    env.common_step_counter += 1
+    recorder.end(torch.tensor([False]))
+    row = recorder.values
+    assert row["q_target_before_hr_knee"] == 13.0
+    assert row["action_leg_hr_knee"] == 11.0
+    assert row["q_hr_knee"] == pytest.approx(1.4)
+    assert row["qd_before_hr_knee"] == pytest.approx(2.8)
+    assert row["q_target_hr_knee"] == 14.0
+    assert row["q_after_hr_knee"] == pytest.approx(1.9)
+    assert row["qd_after_hr_knee"] == pytest.approx(3.5)
+    assert row["q_tracking_error_hr_knee"] == pytest.approx(12.1)
+    assert row["leg_torque_request_hr_knee"] == 34
+    assert row["leg_torque_output_hr_knee"] == 24
+    assert row["torque_request_hr"] == 35
+
+
+def test_link_positions_forces_and_keyboard_settling_are_passive_pre_action_snapshots():
+    env, term, _, obs, policy, recorder = telemetry_fixture()
+    data = env.scene["robot"].data
+    del term.diagnostic_settled  # 키보드 명령은 전용 진단 플래그가 없습니다.
+    term.segment_age.fill_(2.0)
+    data.root_link_pos_w = data.root_pos_w
+    data.root_link_quat_w = data.root_quat_w
+    data.body_link_pos_w = data.body_pos_w
+    env.scene["contact_forces"].data.net_forces_w_history.torch[0, -1, 0] = torch.tensor([1.0, 2.0, 3.0])
+    recorder.begin(obs, torch.zeros(1, 16), policy)
+    data.body_link_pos_w.torch.add_(1.0)
+    recorder.end(torch.tensor([False]))
+    row = recorder.values
+    assert row["wheel_position_body_fl_x"] == pytest.approx(0.23)
+    assert row["wheel_position_body_fl_z"] == pytest.approx(0.081 - 0.4)
+    assert row["contact_force_body_fl_y"] == 2.0
+    assert row["diagnostic_settled"] == 1.0
+    # 구식 가짜 환경에서 링크 프레임을 COM 프레임으로 대체하지 않습니다.
+    _, _, _, obs, policy, recorder = telemetry_fixture()
+    recorder.begin(obs, torch.zeros(1, 16), policy)
+    recorder.end(torch.tensor([False]))
+    assert math.isnan(recorder.values["wheel_position_body_fl_x"])
 
 
 def test_live_callbacks_read_completed_snapshot_without_computing_observations():
@@ -114,7 +189,11 @@ def test_report_accepts_older_csv_without_world_vertical_velocity(tmp_path):
     recorder.close()
     with (recorder.output / "trace.csv").open() as source:
         reader = csv.DictReader(source)
-        columns = [name for name in reader.fieldnames if not name.startswith("vertical_")]
+        columns = [
+            name
+            for name in reader.fieldnames
+            if not name.startswith(("vertical_", "q_target", "q_after_", "leg_torque_", "wheel_position_body_"))
+        ]
         rows = [{key: row[key] for key in columns} for row in reader]
     legacy = tmp_path / "legacy"
     legacy.mkdir()
@@ -124,6 +203,8 @@ def test_report_accepts_older_csv_without_world_vertical_velocity(tmp_path):
         writer.writerows(rows)
     write_control_report(legacy)
     assert (legacy / "tracking.png").stat().st_size > 100
+    for image in ("leg_tracking.png", "leg_torque.png", "wheel_positions.png"):
+        assert not (legacy / image).exists()
 
 
 def test_speed_panel_registers_four_charts_with_estimation_and_rmse():

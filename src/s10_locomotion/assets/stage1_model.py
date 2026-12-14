@@ -8,6 +8,7 @@ import json
 import math
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from functools import lru_cache
 
 import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, Vt
@@ -171,3 +172,28 @@ def prepare_stage1_model(output=STAGE1_USD_PATH):
     }
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2))
     return manifest
+
+
+@lru_cache(maxsize=4)
+def nominal_wheel_xy(urdf_path=URDF_PATH):
+    """원본 URDF의 base_link 기준 기본 d 자세 바퀴 링크 원점 XY [m], FL/FR/HL/HR."""
+    root = ET.parse(urdf_path).getroot()
+    poses = {"base_link": np.eye(4)}
+    joints = list(root.findall("joint"))
+    q = nominal_joint_positions()
+    while joints:
+        remaining = []
+        for joint in joints:
+            parent, child = joint.find("parent").get("link"), joint.find("child").get("link")
+            if parent not in poses:
+                remaining.append(joint)
+                continue
+            motion = np.eye(4)
+            if joint.get("type") != "fixed":
+                axis = np.fromstring(joint.find("axis").get("xyz"), sep=" ")
+                motion[:3, :3] = Rotation.from_rotvec(axis * q[joint.get("name")]).as_matrix()
+            poses[child] = poses[parent] @ _origin(joint.find("origin")) @ motion
+        if len(remaining) == len(joints):
+            raise ValueError("URDF 링크 트리를 해석할 수 없습니다.")
+        joints = remaining
+    return tuple(tuple(float(v) for v in poses[f"{leg}_wheel"][:2, 3]) for leg in ("fl", "fr", "hl", "hr"))

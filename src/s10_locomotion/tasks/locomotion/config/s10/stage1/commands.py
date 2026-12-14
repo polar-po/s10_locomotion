@@ -35,14 +35,37 @@ def stopped(command):
     return (command[:, :2].norm(dim=1) < 0.05) & (command[:, 2].abs() < 0.10)
 
 
-def trot_reference(phase, amplitude, duty=0.60, clearance=0.05):
+def trot_reference(phase, amplitude, duty=0.60, clearance=0.05, smooth=False):
     """FL, FR, HL, HR 순서의 접촉 목표와 바퀴 하단 여유 높이입니다."""
     offsets = phase.new_tensor([0.0, 0.5, 0.5, 0.0])
     leg_phase = (phase[:, None] + offsets) % 1.0
     contact = (leg_phase < duty) | (amplitude[:, None] <= 0)
     swing = ((leg_phase - duty) / (1.0 - duty)).clamp(0, 1)
-    height = clearance * amplitude[:, None] * torch.sin(math.pi * swing)
+    arc = torch.sin(math.pi * swing)
+    height = clearance * amplitude[:, None] * (arc.square() if smooth else arc)
     return contact, height
+
+
+def gait_reference(term):
+    return trot_reference(
+        term.phase,
+        term.gait_amplitude,
+        term.cfg.duty_factor,
+        term.cfg.foot_clearance,
+        smooth=getattr(term.cfg, "smooth_swing", False),
+    )
+
+
+def gait_period_steps(term):
+    """고정 주기는 기존 정수, 가변 주기는 환경별 정수 tensor를 반환합니다."""
+    frequency = getattr(term, "gait_frequency", term.cfg.gait_frequency)
+    if isinstance(frequency, torch.Tensor):
+        return (1 / (frequency * term._env.step_dt)).round().long().clamp_min(1)
+    return max(1, round(1 / (frequency * term._env.step_dt)))
+
+
+def gait_stance_time(term):
+    return term.cfg.duty_factor / getattr(term, "gait_frequency", term.cfg.gait_frequency)
 
 
 class Stage1VelocityCommand(UniformVelocityCommand):

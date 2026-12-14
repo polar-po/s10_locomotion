@@ -32,6 +32,17 @@ SUMMARY_TAGS = (
     "Metrics/base_velocity/error_vel_xy",
     "Metrics/base_velocity/error_vel_yaw",
     "Episode_Termination/time_out",
+    "Metrics/base_velocity/posture_stop_geometry_x_error_m",
+    "Metrics/base_velocity/posture_stop_geometry_y_error_m",
+    "Metrics/base_velocity/posture_stop_stance_length_m",
+    "Metrics/base_velocity/posture_stop_front_width_m",
+    "Metrics/base_velocity/posture_stop_rear_width_m",
+    "Metrics/base_velocity/posture_stop_geometry_pass",
+    "Metrics/base_velocity/posture_stop_posture_pass",
+    "Metrics/base_velocity/posture_stop_wheel_pass",
+    "Metrics/base_velocity/posture_move_geometry_x_error_m",
+    "Metrics/base_velocity/posture_move_stance_length_m",
+    "Metrics/base_velocity/posture_cycle_tracking_pass",
 )
 
 
@@ -127,11 +138,19 @@ def _metrics(scalars, final_iteration, tail_size):
 
 
 def _curve(scalars, final_iteration, interval):
+    independent_terrain = any(tag.endswith("/instant_pass") for tag in scalars)
     tags = [
         tag
         for tag in scalars
         if tag.startswith(("Train/", "Episode_Reward/", "Metrics/", "Loss/", "Policy/"))
         or (tag.startswith("Curriculum/") and tag.endswith(("_stage", "/disturbance_progress")))
+        or (
+            independent_terrain
+            and tag.startswith("Curriculum/")
+            and tag.endswith(
+                ("/instant_pass", "/cycle_pass", "/gait_pass", "/progress", "/terrain_exposure", "/survival")
+            )
+        )
     ]
     rows = [
         {"iteration_start": i, "iteration_end": min(i + interval - 1, final_iteration)}
@@ -354,6 +373,7 @@ def training_report_session(runner, num_learning_iterations):
             "argv": sys.argv,
             "start_iteration": runner.current_learning_iteration,
             "expected_final_iteration": expected_final,
+            "policy_initialization": getattr(runner, "actor_initialization", None),
         }
         _json(run_dir / PROVENANCE_FILE, provenance, exclusive=True)
     except Exception as error:

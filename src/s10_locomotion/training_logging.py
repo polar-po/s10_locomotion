@@ -34,14 +34,25 @@ V10_CONSOLE_METRICS = frozenset(
         "walking_pass",
     }
 )
+V11_CONSOLE_METRICS = V10_CONSOLE_METRICS | {
+    "posture_stop_geometry_x_error_m",
+    "posture_stop_stance_length_m",
+    "posture_stop_geometry_pass",
+    "posture_stop_posture_pass",
+    "posture_stop_wheel_pass",
+}
+V12_CONSOLE_METRICS = V11_CONSOLE_METRICS | {
+    "posture_stop_front_width_m",
+    "posture_stop_rear_width_m",
+}
 
 
-def select_compact_console_metrics(message, previous_stages):
+def select_compact_console_metrics(message, previous_stages, metrics=V10_CONSOLE_METRICS):
     """v10: 보상은 전부, 커리큘럼은 변화한 행만 원래 형식으로 표시합니다."""
     lines = []
-    for line in select_console_metrics(message, metrics=V10_CONSOLE_METRICS).splitlines(keepends=True):
+    for line in select_console_metrics(message, metrics=metrics).splitlines(keepends=True):
         label, _, value = line.strip().partition(":")
-        if label.startswith("Metrics/") and label.rsplit("/", 1)[-1] not in V10_CONSOLE_METRICS:
+        if label.startswith("Metrics/") and label.rsplit("/", 1)[-1] not in metrics:
             continue
         if label.startswith("Curriculum/"):
             current = float(value)
@@ -69,11 +80,17 @@ def select_console_metrics(message, metrics=CONSOLE_COMMAND_METRICS):
             parts = label.split("/")
             # 명령별 두 단계와 외란 진행도를 표시하고 지형별 세부 표는 숨깁니다.
             if not (
-                (len(parts) == 4 and parts[-1] in ("speed_stage", "terrain_stage", "transition_stage"))
+                (
+                    len(parts) == 4
+                    and (
+                        parts[-1] in ("speed_stage", "terrain_stage", "transition_stage")
+                        or parts[-1].endswith("_terrain_stage")
+                    )
+                )
                 or (len(parts) == 3 and parts[-1] == "disturbance_progress")
             ):
                 continue
-        elif label.startswith("Mean velocity_rollout_bias_"):
+        elif label.startswith(("Mean velocity_rollout_bias_", "Mean velocity_context_")):
             # 학생 추정기 RMSE는 남기고 축별 bias는 TensorBoard에서 확인합니다.
             continue
         lines.append(line)
@@ -111,13 +128,20 @@ def configure_training_console(logger, revision=9):
     if getattr(logger, "_s10_console_selected", False):
         return
     selected_print = _console_print
-    if revision == 10:
+    if revision in (10, 101, 11, 12, 13, 14):
         previous_stages = {}
         previous_episode_rows = []
+        metrics = (
+            V12_CONSOLE_METRICS
+            if revision in (12, 13, 14)
+            else V11_CONSOLE_METRICS
+            if revision == 11
+            else V10_CONSOLE_METRICS
+        )
 
         def selected_print(*values, **kwargs):
             if len(values) == 1 and isinstance(values[0], str):
-                message = select_compact_console_metrics(values[0], previous_stages)
+                message = select_compact_console_metrics(values[0], previous_stages, metrics=metrics)
                 values = (repeat_console_episode_metrics(message, previous_episode_rows),)
             builtins.print(*values, **kwargs)
 
