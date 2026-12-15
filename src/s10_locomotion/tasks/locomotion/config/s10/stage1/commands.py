@@ -35,6 +35,11 @@ def stopped(command):
     return (command[:, :2].norm(dim=1) < 0.05) & (command[:, 2].abs() < 0.10)
 
 
+def effective_stop_command(command):
+    """All three axes are zero only inside the joint XY/yaw stop deadband."""
+    return torch.where(stopped(command)[:, None], torch.zeros_like(command), command)
+
+
 def trot_reference(phase, amplitude, duty=0.60, clearance=0.05, smooth=False):
     """FL, FR, HL, HR 순서의 접촉 목표와 바퀴 하단 여유 높이입니다."""
     offsets = phase.new_tensor([0.0, 0.5, 0.5, 0.0])

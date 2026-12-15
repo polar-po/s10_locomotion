@@ -270,3 +270,45 @@ def capability_push(env, env_ids, initial_delta, final_delta):
     velocity = asset.data.root_vel_w.torch[env_ids].clone()
     velocity[:, :2] += (2 * torch.rand(len(env_ids), 2, device=env.device) - 1) * delta
     asset.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=env_ids)
+
+
+def recovery_joint_reset(env, env_ids, position_range, velocity_range, asset_cfg, wheel_cfg,
+                         recovery_probability, recovery_hipx_range, rear_only_probability):
+    """Existing reset first; perturb selected flat stop tasks in symmetric ab/adduction."""
+    from ..events import reset_stage1_joints
+
+    reset_stage1_joints(env, env_ids, position_range, velocity_range, asset_cfg, wheel_cfg)
+    term = env.command_manager.get_term("base_velocity")
+    if not term.cfg.curriculum_enabled or tuple(position_range) == (0.0, 0.0):
+        return
+    ids = indices(env, env_ids)
+    tasks = term.task_ids[ids]
+    eligible = (term.sampler.group_ids[tasks] == term.sampler.groups.index("stop")) & (term.table_terrain[tasks] == 0)
+    ids = ids[eligible & (torch.rand(len(ids), device=env.device) < recovery_probability)]
+    if not len(ids):
+        return
+    asset = env.scene[asset_cfg.name]
+    joint_ids = [int(j) for j in term.leg_ids[::3]]
+    default = asset.data.default_joint_pos.torch[ids[:, None], joint_ids].clone()
+    magnitude = torch.empty(len(ids), 1, device=env.device).uniform_(*recovery_hipx_range)
+    sign = torch.where(torch.rand(len(ids), 1, device=env.device) < 0.5, -1.0, 1.0)
+    offsets = magnitude * sign * default.new_tensor([1.0, -1.0, 1.0, -1.0])
+    offsets[:, :2] *= (torch.rand(len(ids), 1, device=env.device) >= rear_only_probability)
+    limits = asset.data.soft_joint_pos_limits.torch[ids[:, None], joint_ids]
+    position = (default + offsets).clamp(limits[..., 0], limits[..., 1])
+    asset.write_joint_position_to_sim_index(position=position, joint_ids=joint_ids, env_ids=ids)
+
+
+def recovery_push(env, env_ids, initial_delta, final_delta, stopped_delta_range):
+    """Preserve moving disturbance curriculum; sample a bounded stop disturbance independently."""
+    from .commands import stopped
+
+    term = env.command_manager.get_term("base_velocity")
+    ids = indices(env, env_ids)
+    asset = env.scene["robot"]
+    velocity = asset.data.root_vel_w.torch[ids].clone()
+    ordinary = initial_delta + term.disturbance_progress * (final_delta - initial_delta)
+    independent = torch.empty(len(ids), device=env.device).uniform_(*stopped_delta_range)
+    delta = torch.where(stopped(term.command[ids]), independent, ordinary)
+    velocity[:, :2] += (2 * torch.rand(len(ids), 2, device=env.device) - 1) * delta[:, None]
+    asset.write_root_velocity_to_sim_index(root_velocity=velocity, env_ids=ids)

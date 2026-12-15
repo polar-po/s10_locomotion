@@ -8,6 +8,7 @@ from s10_locomotion.task_curriculum import (
     CapabilityTaskSampler,
     FrontierTerrainTaskSampler,
     IndependentTerrainTaskSampler,
+    OpenSpeedTaskSampler,
     PreviewTerrainTaskSampler,
     TaskSampler,
     TransitionTaskSampler,
@@ -1768,6 +1769,46 @@ class KinematicVelocityCommand(SensorVelocityCommand):
         return result
 
 
+class UnifiedVelocityCommand(KinematicVelocityCommand):
+    """v16: one effective stop command, independent speed opening and mastery."""
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.sampler = OpenSpeedTaskSampler(
+            self.sampler.tasks, self.device, cfg.lp_temperature, cfg.exploration_fraction,
+            cfg.rehearsal_fraction, cfg.score_ema,
+            task_contract={"command": cfg.to_dict(), "terrain": env.scene.terrain.cfg.terrain_generator.to_dict()},
+            capability_cfg=cfg.capability, transition_cfg=cfg.transitions,
+        )
+        self.opening_cycle_sum = torch.zeros_like(self.phase)
+        self.sequence_scores["opening_cycle_sum"] = torch.zeros_like(self.sequence_planned)
+
+    def _advance_gait(self):
+        from .commands import effective_stop_command
+
+        # Training, keyboard and fixed evaluation all enter this path before gait/observations.
+        self.vel_command_b.copy_(effective_stop_command(self.vel_command_b))
+        super()._advance_gait()
+
+    def _accumulate_capability_metrics(self, valid):
+        from .signals import axis_tracking
+
+        super()._accumulate_capability_metrics(valid)
+        profile = {**self.cfg.tracking_profile, "relative": self.cfg.capability["opening_relative"]}
+        tracking = axis_tracking(self.command, self.current_cycle_mean, profile)
+        active = tracking["active"]
+        active = torch.where(active.any(1, keepdim=True), active, tracking["blend"] > 0)
+        passed = ((tracking["error"].abs() <= tracking["tolerance"]) | ~active).all(1)
+        passed &= active.any(1) & self.current_cycle_ready & valid & ~stopped(self.command)
+        self._record_task_step({"opening_cycle_sum": passed})
+
+    def reset(self, env_ids=None):
+        ids = indices(self._env, env_ids)
+        result = super().reset(ids)
+        self.opening_cycle_sum[ids] = 0
+        return result
+
+
 def quality_terrain_curriculum(env, env_ids, command_name="base_velocity"):
     """숙달/복습/사전 탐색을 분리하고 실패 이후의 예정 평가 시간은 분모에 남깁니다."""
     term = env.command_manager.get_term(command_name)
@@ -1792,6 +1833,8 @@ def quality_terrain_curriculum(env, env_ids, command_name="base_velocity"):
     groups, terrains = term.sampler.group_ids[tasks], term.table_terrain[tasks]
     stationary = groups == term.sampler.groups.index("stop")
     sequence_gait = term.sequence_scores["task_gait_separate"][finished] / planned.clamp_min(1)
+    separate_opening = isinstance(term.sampler, OpenSpeedTaskSampler)
+    opening_gait = gait
     if term.cfg.walking:
         from .signals import balanced_phase_rates
 
@@ -1810,6 +1853,13 @@ def quality_terrain_curriculum(env, env_ids, command_name="base_velocity"):
         wheel_pass = term.sequence_scores["wheel_pass"][finished] / valid_count.clamp_min(1)
         wheel_quality = term.sequence_scores["wheel_quality"][finished] / valid_count.clamp_min(1)
         resting = stopped(term.sequence_targets[finished].reshape(-1, 3)).reshape_as(planned)
+        if separate_opening:
+            stance_rate = good_stance / expected_stance.clamp_min(1)
+            swing_rate = legs("swing_good") / expected_swing.clamp_min(1)
+            # Individual leg contact/free-swing safety, not the strict gait/rolling product.
+            safety = torch.minimum(stance_rate.amin(-1), swing_rate.amin(-1)) * coverage
+            safety = torch.where(resting, sequence_gait, safety)
+            opening_gait = ((safety * planned * anchor).sum(1) / denominator).clamp(0, 1)
         sequence_gait = torch.where(resting, sequence_gait, passed * coverage * wheel_pass)
         sequence_quality = torch.where(resting, sequence_gait, continuous * coverage * wheel_quality)
         gait = ((sequence_gait * planned * anchor).sum(1) / denominator).clamp(0, 1)
@@ -1844,16 +1894,22 @@ def quality_terrain_curriculum(env, env_ids, command_name="base_velocity"):
             term.assigned_transition_stage[finished][sequence_current],
             term.sequence_crossed[finished][sequence_current],
         )
-        sampler.update_mastery(
-            tasks[current],
-            instant[current],
-            cycle[current],
-            survived[current],
-            primary("task_exposure_steps")[current],
-            gait[current],
-            primary("task_progress_sum")[current],
-            stages[current],
-        )
+        if separate_opening:
+            opening_cycle = (total("opening_cycle_sum") / (denominator - total("cycle_warmup")).clamp_min(1)).clamp(0, 1)
+            sampler.update_separated_mastery(tasks, instant, cycle, survived, primary("task_exposure_steps"),
+                                             gait, primary("task_progress_sum"), stages, roles,
+                                             opening_cycle, opening_gait)
+        else:
+            sampler.update_mastery(
+                tasks[current],
+                instant[current],
+                cycle[current],
+                survived[current],
+                primary("task_exposure_steps")[current],
+                gait[current],
+                primary("task_progress_sum")[current],
+                stages[current],
+            )
         term.assign_tasks(ids)
     result = {"disturbance_progress": term.disturbance_progress}
     if len(finished):
@@ -1877,6 +1933,10 @@ def quality_terrain_curriculum(env, env_ids, command_name="base_velocity"):
             gate = selected & gate_eligible
             result[f"{name}/{label}/gate_samples"] = gate.sum().float()
             if gate.any():
+                if separate_opening:
+                    opening_cycle = (total("opening_cycle_sum") / (denominator - total("cycle_warmup")).clamp_min(1)).clamp(0, 1)
+                    result[f"{name}/{label}/gate/opening_active_cycle"] = opening_cycle[gate].mean()
+                    result[f"{name}/{label}/gate/opening_gait"] = opening_gait[gate].mean()
                 for metric, values in (
                     ("instant_pass", instant),
                     ("cycle_pass", cycle),
