@@ -68,7 +68,7 @@ env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard --task Resea
 env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard --task Research-S10-Stage1-Walk --checkpoint logs/rsl_rl/s10_stage1_walk_v3/2026-12-04_02-36-29/model_2999.pt
 ```
 
-기존 정책은 저장 당시 위상 동작을 사용합니다. 새 보상으로 학습된 정책이 아닙니다. Play 기본은 I/K 전후진, J/L 횡이동(보행), U/O 회전 및 오른쪽 속도 슬라이더입니다. X 또는 키 놓기는 정지 명령입니다. v5의 작은 8×16m 지도와 v10~v15의 16×16m 재생 지도가 기본이고 `--training_map`으로 해당 학습 지도를 봅니다. `--auto`로 자동 명령 재생, `--no-speed-ui`로 기존 Shift 키보드 조작을 선택합니다.
+기존 정책은 저장 당시 위상 동작을 사용합니다. 새 보상으로 학습된 정책이 아닙니다. Play 기본은 I/K 전후진, J/L 횡이동(보행), U/O 회전 및 오른쪽 속도 슬라이더입니다. X 또는 키 놓기는 정지 명령입니다. v5의 작은 8×16m 지도와 v10~v15의 24×32m 재생 지도가 기본이고 `--training_map`으로 해당 학습 지도를 봅니다. `--auto`로 자동 명령 재생, `--no-speed-ui`로 기존 Shift 키보드 조작을 선택합니다.
 
 기존 Shift 모드(`--no-speed-ui`)는 체크포인트에 저장된 학습 도달 명령 상한을 사용합니다. 슬라이더 모드는 학습 상한 제한을 기본 해제합니다. 기본 완충을 없애려면 `--raw_commands`, 최종 목표 상한을 시험하려면 `--untrained_limits`입니다. 주기적 밀침은 재생에서 기본 비활성이며 `--training_disturbances`로 켭니다. 기존 v2/v3/v4 재생도 지원합니다.
 

@@ -161,7 +161,7 @@ def test_compact_map_shortens_repeat_period_without_changing_training():
     original = cfg.to_dict()
     configure_compact_terrain(cfg)
     generator = cfg.scene.terrain.terrain_generator
-    assert generator.size == (8, 4)
+    assert generator.size == (12, 8)
     assert (generator.num_rows, generator.num_cols) == (2, 4)
     assert list(generator.sub_terrains) == ["flat", "slope_inv", "low_rough", "slope"]
     assert generator.sub_terrains["slope"].cell_size == 4
