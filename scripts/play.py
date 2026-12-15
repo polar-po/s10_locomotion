@@ -1,14 +1,16 @@
-"""S10 정책을 자동 명령 또는 --keyboard 키보드 명령으로 재생합니다."""
+"""S10 정책의 기본 재생은 키보드이며 --auto로 공식 자동 명령 재생을 선택합니다."""
 
 import sys
 
 
 def main():
-    if "--keyboard" in sys.argv[1:]:
+    args = sys.argv[1:]
+    if "--auto" in args and "--keyboard" in args:
+        raise SystemExit("--auto와 --keyboard는 함께 사용할 수 없습니다.")
+    if "--auto" not in args:
         from s10_locomotion.playback import main as keyboard_main
 
-        argv = [arg for arg in sys.argv[1:] if arg != "--keyboard"]
-        keyboard_main(argv)
+        keyboard_main([arg for arg in args if arg != "--keyboard"])
     else:
         from isaaclab.cli import play
 
@@ -16,6 +18,7 @@ def main():
         from s10_locomotion.training import install_playback_runner
 
         install_playback_runner()
+        sys.argv[:] = [sys.argv[0], *[arg for arg in args if arg != "--auto"]]
         play()
 
 

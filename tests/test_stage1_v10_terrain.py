@@ -154,13 +154,24 @@ def test_partial_and_empty_resets_use_world_surface_height(generated, ids):
     torch.testing.assert_close(recorded["pose"][:, 2], ground + 0.43 + 0.02)
 
 
-def test_compact_map_keeps_repeat_period_and_v9_map_is_unchanged():
+def test_compact_map_shortens_repeat_period_without_changing_training():
     old = S10Stage1DriveV9TeacherEnvCfg()
     old_before = old.to_dict()
     cfg = S10Stage1DriveV10TeacherEnvCfg()
+    original = cfg.to_dict()
     configure_compact_terrain(cfg)
-    assert cfg.scene.terrain.terrain_generator.size == (16, 16)
-    assert cfg.scene.terrain.terrain_generator.sub_terrains["slope"].cell_size == 8
+    generator = cfg.scene.terrain.terrain_generator
+    assert generator.size == (8, 4)
+    assert (generator.num_rows, generator.num_cols) == (2, 4)
+    assert list(generator.sub_terrains) == ["flat", "slope_inv", "low_rough", "slope"]
+    assert generator.sub_terrains["slope"].cell_size == 4
+    assert generator.sub_terrains["slope"].platform_width == 1.2
+    assert generator.spawn_half_extent == 1.0
+    assert cfg.events.randomize_reset_base.params["fixed_xy"] == (0.0, 0.0)
+    generated = generator.class_type(generator, device="cpu")
+    assert generated.terrain_origins.shape == (2, 4, 3)
+    assert generated.flat_patches["root_spawn"].shape[:2] == (2, 4)
+    assert S10Stage1DriveV10TeacherEnvCfg().to_dict() == original
     assert old.to_dict() == old_before
 
 

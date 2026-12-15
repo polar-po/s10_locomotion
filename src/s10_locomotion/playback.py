@@ -211,7 +211,10 @@ def parse_args(argv=None):
     parser.add_argument(
         "--telemetry-output", type=Path, help="자동 저장 폴더 대신 사용할 새 경로 (기본: results/play_control/실행시각)"
     )
-    parser.add_argument("--speed-ui", action="store_true", help="Newton 뷰어 내부 키별 속도 조작 패널 (학습 상한 기본 해제)")
+    speed_ui = parser.add_mutually_exclusive_group()
+    speed_ui.add_argument("--speed-ui", dest="speed_ui", action="store_true", help="키별 속도 UI (기본)")
+    speed_ui.add_argument("--no-speed-ui", dest="speed_ui", action="store_false", help="기존 Shift 키보드 방식")
+    parser.set_defaults(speed_ui=True)
     parser.add_argument("--raw_commands", action="store_true", help="v5 키보드 명령을 완충 없이 즉시 바꿉니다.")
     parser.add_argument(
         "--untrained_limits", action="store_true", help="v5 Shift에서 학습 도달 상한 대신 최종 목표 상한을 사용합니다."
@@ -346,8 +349,11 @@ def main(argv=None):
     print(f"Task: {args.task}\nCheckpoint: {checkpoint}")
     print("키보드 재생: 20초 자동 종료 해제. 초기 자세·물성·모터 랜덤화는 task 설정을 유지합니다.")
     if issubclass(env_cfg.commands.base_velocity.class_type, Stage1VelocityCommand) and not args.training_map:
-        print("재생 지도: 4m 타일 2행×4열, 총 8×16m(외곽 제외). 평지에서 시작합니다.")
-        print("열(+Y): 평지 → 요철 → 경사 → 역경사. 행(+X): 낮은 난도 → 높은 난도.")
+        generator = env_cfg.scene.terrain.terrain_generator
+        sx, sy = generator.size
+        print(f"재생 지도: {sx:g}×{sy:g}m 타일 {generator.num_rows}행×{generator.num_cols}열, "
+              f"총 {sx * generator.num_rows:g}×{sy * generator.num_cols:g}m(외곽 제외).")
+        print("열(+Y): " + " → ".join(generator.sub_terrains) + ". 행(+X): 낮은 난도 → 높은 난도.")
     else:
         print("지도: 원래 학습 지도.")
     print(f"관측 노이즈: {'학습 설정 유지' if args.train_env_cfg else '일반 재생 설정(비활성)'}")
@@ -369,11 +375,8 @@ def main(argv=None):
                 else:
                     restore_progress(env.unwrapped, state)
             policy = runner.get_inference_policy(device=wrapped.device)
-            if args.speed_ui:
+            if args.speed_ui and isinstance(term, Stage1VelocityCommand):
                 from s10_locomotion.playback_ui import SpeedPanel
-
-                if not isinstance(term, Stage1VelocityCommand):
-                    raise ValueError("--speed-ui는 Stage1 Task에서만 지원합니다.")
                 viewer = next(viz for viz in env.unwrapped.sim.visualizers if viz.cfg.visualizer_type == "newton_gl")
                 panel = SpeedPanel(term, capability_keyboard_limits, viewer, args.raw_commands)
                 panel.attach()

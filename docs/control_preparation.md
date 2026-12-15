@@ -5,7 +5,7 @@ PD gain 및 물리 dt는 아직 결정하지 않습니다. GPU/GUI 통합 실행
 
 ## 키보드 조작
 
-기존 play 명령에 `--speed-ui`를 추가합니다.
+기본 play 명령이 키보드+속도 UI입니다. `--keyboard`, `--speed-ui`는 호환용으로 계속 허용합니다.
 
     python scripts/play.py --keyboard --task Research-S10-Stage1V15-Drive --checkpoint /path/model.pt --speed-ui
 
@@ -18,8 +18,19 @@ Newton 시각화 창 내부 오른쪽에 독립적인 S10 Keyboard Control 창�
 Requested / Target / Ramp command를 구분하고 학습 상한 밖의 입력에는 경고합니다.
 Drive의 Y 범위가 0이면 해당 슬라이더를 비활성화합니다.
 기존 명령 ramp를 유지하고 Raw commands로 즉시 명령을 선택할 수 있습니다.
-기존 키보드 모드는 --speed-ui 없이 그대로 사용할 수 있습니다.
+기존 Shift 키보드 모드는 `--no-speed-ui`, 자동 명령은 `--auto`로 선택합니다.
+V5~V15의 Stage1 Task에서 같은 UI를 사용하며 각 Task의 최종 명령 범위를 따릅니다.
 공유 IsaacLab의 UI API를 수정하지 않습니다. GUI 통합은 실제 로컬 버전에서 검증해야 합니다.
+
+## 재생 지도
+
+v10~v15 기본 지도는 8×4m 타일 2행×4열(16×16m, 외곽 제외)입니다.
+평지 바로 옆에 역경사, 이어 요철과 일반 경사를 배치합니다.
+각 경사 타일은 4m 피라미드 2개, 1.2m 정상 평탄부와 기존 경사 범위를 사용합니다.
+두 행은 기존 낮은/높은 난도를 유지합니다. 평지 타일 중앙에서 출발합니다.
+v5~v7의 기존 4×4m 타일과 v8~v9의 12×12m 타일은 유지합니다.
+`--training_map`은 원본 학습 지도 및 원본 스폰을 그대로 사용합니다.
+작은 지도는 시각적 진단용으로, 장시간 고속 평가에는 정량 평가 또는 학습 지도를 사용하세요.
 
 ## 제어주기 비교
 

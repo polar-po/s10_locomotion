@@ -4,31 +4,39 @@ from isaaclab.utils import replace
 
 
 def configure_compact_terrain(env_cfg):
-    """같은 생성 함수를 2행×4열로 배치합니다. v8은 긴 경사를 위해 12m 타일입니다."""
+    """두 난도와 네 지형을 유지하고 v10+에서는 좁은 타일에 반복 경사를 배치합니다."""
     original = env_cfg.scene.terrain.terrain_generator
     names = ("flat", "low_rough", "slope", "slope_inv")
     if original is None or set(original.sub_terrains) != set(names):
         raise ValueError("작은 재생 지도는 1단계의 평지·요철·양방향 경사 설정에만 적용합니다.")
-    # curriculum=True는 여기서는 지도 배치용입니다. 재생의 승급은 이미 비활성입니다.
-    # 각 종류에 한 열을 배정해 작은 지도에서도 네 종류를 빠짐없이 생성합니다.
+    revision = getattr(env_cfg, "stage1_revision", 0)
+    repeated = revision in (10, 101, 11, 12, 13, 14, 15)
+    # Keep the flat start in column 0; the descending/inverted slope is next.
+    if repeated:
+        names = ("flat", "slope_inv", "low_rough", "slope")
+    sub_terrains = {name: replace(original.sub_terrains[name], proportion=0.25) for name in names}
+    if repeated:
+        # Both dimensions must be integral multiples of cell_size.
+        # Two 4m pyramids per 8x4m tile, 1.2m plateau, original slope ranges.
+        for name in ("slope", "slope_inv"):
+            sub_terrains[name] = replace(sub_terrains[name], cell_size=4.0, platform_width=1.2)
     generator = replace(
         original,
-        size=(
-            (16.0, 16.0)
-            if getattr(env_cfg, "stage1_revision", 0) in (10, 101, 11, 12, 13, 14, 15)
-            else (12.0, 12.0)
-            if getattr(env_cfg, "stage1_revision", 0) in (8, 9)
-            else (4.0, 4.0)
-        ),
+        size=(8.0, 4.0) if repeated else (12.0, 12.0) if revision in (8, 9) else (4.0, 4.0),
         num_rows=2,
         num_cols=4,
-        border_width=2.0,
+        border_width=1.0 if repeated else 2.0,
         curriculum=True,
         use_cache=False,
-        sub_terrains={name: replace(original.sub_terrains[name], proportion=0.25) for name in names},
+        sub_terrains=sub_terrains,
+        **({"spawn_half_extent": 1.0} if repeated else {}),
     )
     env_cfg.scene.terrain = replace(env_cfg.scene.terrain, terrain_generator=generator, max_init_terrain_level=0)
-    # 학습 지도용 3m 여유를 그대로 쓰면 작은 지도의 바깥 타일 일부가 종료 구간이 됩니다.
+    if repeated:
+        # The training spawn half-extent 4m does not fit a 4m-wide tile.
+        # Start at the middle of the flat tile so distances are reproducible.
+        reset = env_cfg.events.randomize_reset_base
+        env_cfg.events.randomize_reset_base = replace(reset, params={**reset.params, "fixed_xy": (0.0, 0.0)})
     boundary = env_cfg.terminations.terrain_out_of_bounds
     if boundary is not None:
         env_cfg.terminations.terrain_out_of_bounds = replace(

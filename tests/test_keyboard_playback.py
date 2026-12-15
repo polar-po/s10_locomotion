@@ -114,6 +114,9 @@ def test_cli_defaults_and_rejects_unusable_keyboard_settings():
     assert args.visualizer == ["newton_gl"]
     assert args.real_time
     assert not args.training_map
+    assert args.speed_ui
+    legacy, _ = parse_args(["--checkpoint", "/unused/model.pt", "--no-speed-ui"])
+    assert not legacy.speed_ui
     assert overrides == ["physics=newton_mjwarp"]
     for extra in (["--viz", "none"], ["--num_envs", "2"], ["--unknown", "value"]):
         with pytest.raises(SystemExit):
@@ -185,7 +188,7 @@ def test_compact_map_generates_all_four_terrain_types_at_two_difficulties():
         assert 0 <= difficulties[0] < 0.5 <= difficulties[1] < 1.0
 
 
-def test_script_dispatches_keyboard_flag_without_changing_official_play(monkeypatch):
+def test_script_defaults_to_keyboard_and_preserves_explicit_auto_play(monkeypatch):
     path = Path(__file__).resolve().parents[1] / "scripts/play.py"
     spec = importlib.util.spec_from_file_location("s10_play_script", path)
     play = importlib.util.module_from_spec(spec)
@@ -201,4 +204,8 @@ def test_script_dispatches_keyboard_flag_without_changing_official_play(monkeypa
     monkeypatch.setattr(isaaclab.cli, "play", lambda: calls.append("official"))
     monkeypatch.setattr(sys, "argv", [str(path), "--checkpoint", "/model.pt"])
     play.main()
+    assert calls[-1] == ["--checkpoint", "/model.pt"]
+    monkeypatch.setattr(sys, "argv", [str(path), "--auto", "--checkpoint", "/model.pt"])
+    play.main()
     assert calls[-1] == "official"
+    assert "--auto" not in sys.argv
