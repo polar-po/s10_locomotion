@@ -143,6 +143,10 @@ class ResearchEvaluationCommand(EvaluationVelocityCommand):
 class ResearchKinematicEvaluationCommand(KinematicEvaluationCommand):
     _update_command = research_update_command
 
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.episode_duration.fill_(65)
+
 
 class ResearchUnifiedEvaluationCommand(UnifiedEvaluationCommand):
     _update_command = research_update_command
@@ -175,6 +179,8 @@ def configure_research(cfg, cases):
 def research_pre_step(record, base, term, robot, policy, obs):
     d = robot.data
     record("research_command", term.command)
+    t = base.common_step_counter * base.step_dt
+    record("research_requested", term.command.new_tensor(np.stack([command_at(c,t) for c in term.cfg.research_cases])))
     record("research_velocity", torch.cat((planar_velocity(d), yaw_velocity(d)[:, None]), -1))
     record("research_root_position", d.root_link_pos_w.torch)
     record("research_angles", roll_pitch(d)*180/math.pi)
@@ -697,7 +703,7 @@ def main(argv=None):
                             expected, target_height = trot_reference(
                                 term.phase, term.gait_amplitude, term.cfg.duty_factor, term.cfg.foot_clearance
                             )
-                        if cfg.stage1_revision in (15, 16) or args.quality_benchmark or args.transition_benchmark:
+                        if research or cfg.stage1_revision in (15, 16) or args.quality_benchmark or args.transition_benchmark:
                             increment = getattr(
                                 term, "phase_increment", base.step_dt * term.cfg.gait_frequency * term.gait_amplitude
                             )
@@ -869,12 +875,12 @@ def main(argv=None):
                     summary = summarize_research(metadata, arrays)
                 else:
                     summary = summarize(
-                    cases,
-                    arrays,
-                    yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14, 15, 16) else 0.10,
-                    support_metrics=cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15, 16),
-                    transition=args.transition_benchmark,
-                )
+                        cases,
+                        arrays,
+                        yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14, 15, 16) else 0.10,
+                        support_metrics=cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15, 16),
+                        transition=args.transition_benchmark,
+                    )
                 if not research and (cfg.stage1_revision in (15, 16) or args.quality_benchmark or args.transition_benchmark):
                     import copy
 
