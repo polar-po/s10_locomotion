@@ -402,6 +402,10 @@ def main(argv=None):
     parser.add_argument("--stage1-gate", action="store_true", help="v8의 고정 명령·요철·양방향 경사 완료 평가")
     parser.add_argument("--quality-benchmark", action="store_true", help="같은 축별 기준으로 v13/v14/v15 trace 비교")
     parser.add_argument("--transition-benchmark", action="store_true", help="22초 출발·정지·반대 방향 재출발 평가")
+    parser.add_argument("--physics-dt", type=float, help="진단 전용 물리 스텝; policy dt 20ms 유지")
+    parser.add_argument("--wheel-damping", type=float, help="진단 전용 nominal wheel D")
+    parser.add_argument("--physics-trace", action="store_true", help="모든 wheel PD compute의 동일 시점 계측")
+    parser.add_argument("--control-sweep", action="store_true", help="정지/직진/회전 및 고속 진단 명령")
     add_launcher_args(parser)
     args = parser.parse_args(argv)
     if args.repeats is None:
@@ -428,7 +432,18 @@ def main(argv=None):
             cases = gate_cases(cfg.commands.base_velocity.walking, args.repeats)
     else:
         cases = cases_for(cfg.commands.base_velocity.walking, args.repeats, args.fast)
+    diagnostic = args.physics_dt is not None or args.wheel_damping is not None or args.physics_trace or args.control_sweep
+    if diagnostic and (cfg.stage1_revision != 15 or args.stage1_gate or args.fast):
+        parser.error("제어 진단은 v15의 일반 평가만 지원합니다. 완료 gate와 분리하세요.")
+    if args.control_sweep:
+        from s10_locomotion.physics_diagnostics import sweep_cases
+
+        cases = sweep_cases(cfg.commands.base_velocity.walking, args.repeats)
     configure_evaluation(cfg, cases, args.randomized, args.seed, args.fast, args.stage1_gate, args.transition_benchmark)
+    if diagnostic:
+        from s10_locomotion.physics_diagnostics import configure_control_variant
+
+        configure_control_variant(cfg, args.physics_dt, args.wheel_damping)
     agent = handle_deprecated_rsl_rl_cfg(agent, check_rsl_rl_version())
     agent.algorithm.symmetry_cfg = None
     output = args.output.resolve()
@@ -444,6 +459,10 @@ def main(argv=None):
         cases=cases,
         status="started",
         dt=0.02,
+        physics_dt=float(cfg.sim.dt),
+        decimation=int(cfg.decimation),
+        wheel_damping=float(cfg.scene.robot.actuators["wheel"].damping),
+        physics_trace=args.physics_trace,
         created_at=datetime.now(UTC).isoformat(),
         evaluation_duration_s=22 if args.transition_benchmark else 16,
         conditions="uniform slopes; world-level initial body; 2s settle + 10s command + 4s stop; no noise/push",
@@ -494,6 +513,12 @@ def main(argv=None):
                 term.phase[:] = torch.tensor([0.5 * (c["repeat"] % 2) for c in cases], device=device)
                 base.obs_buf = base.observation_manager.compute()
                 obs, rows = wrapped.get_observations(), {}
+                wheel_trace = None
+                if args.physics_trace:
+                    from s10_locomotion.physics_diagnostics import WheelPhysicsTrace
+
+                    wheel_trace = WheelPhysicsTrace(base, cases, output, float(cfg.sim.dt))
+                    wheel_trace.attach()
 
                 def record(name, value):
                     rows.setdefault(name, []).append(value.detach().cpu().numpy().copy())
@@ -525,7 +550,11 @@ def main(argv=None):
                         if hasattr(policy, "estimate_velocity"):
                             record("velocity_estimate_b", policy.estimate_velocity(obs))
                             record("velocity_true_b_before_action", obs["velocity_target"])
+                        if wheel_trace is not None:
+                            wheel_trace.begin_policy_step(step)
                         obs, _, dones, _ = wrapped.step(action)
+                        if wheel_trace is not None:
+                            wheel_trace.end_policy_step(dones)
                         policy.reset(dones)
                         d = robot.data
                         pos, quat = (
@@ -639,6 +668,8 @@ def main(argv=None):
                                     record(name, value)
                         if (step + 1) % 100 == 0:
                             print(f"Evaluation {step + 1}/800, elapsed={time.monotonic() - started:.1f}s", flush=True)
+                if wheel_trace is not None:
+                    wheel_trace.save()
                 arrays = {k: np.stack(v) for k, v in rows.items()}
                 arrays["time"] = (np.arange(len(arrays["done"])) + 1) * base.step_dt
                 if "velocity_estimate_b" in arrays:
