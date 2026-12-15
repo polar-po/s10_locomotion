@@ -79,7 +79,7 @@ def summarize_research(metadata, arrays):
                  survived=bool(np.array_equal(valid,planned)), first_reset_s=None)
         missing=planned & ~valid
         if missing.any():
-            row["first_reset_s"]=float(t[missing][0])
+            row["first_reset_s"]=float(t[missing][0]+metadata["dt"])
         row["tracking"]={}
         for k,axis in enumerate(AXES):
             for label,mask in (("active",moving & (np.abs(c[:,k])>1e-6)),("inactive",moving & (np.abs(c[:,k])<=1e-6))):
@@ -245,6 +245,8 @@ def plot_results(paths,output,category="all",detail=False):
         if not detail and terrain!="flat":
             continue
         if not detail and name in ("forward","backward") and abs(command[0]) not in (0.5,0.8):
+            continue
+        if not detail and name=="left_turn" and abs(command[2])<=0.3:
             continue
         if not detail and name not in ("forward","left_turn","transition","continuous","stop","stop_push","forward_stop","turn_stop","long_stop"):
             continue
