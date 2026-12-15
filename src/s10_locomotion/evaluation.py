@@ -621,6 +621,7 @@ def main(argv=None):
         metadata.update(suite="research", schema="s10_research_1", dt=float(cfg.sim.dt)*cfg.decimation,
                         evaluation_duration_s=max(c["duration_s"] for c in cases),
                         conditions="fixed planar slopes, low rough, nominal initial pose, scheduled push only; pre-action trace",
+                        scheduler_profile=getattr(cfg.commands.base_velocity,"gait_scheduler",None),
                         training_ranges=[cfg.commands.base_velocity.ranges.lin_vel_x,
                                          cfg.commands.base_velocity.ranges.lin_vel_y,
                                          cfg.commands.base_velocity.ranges.ang_vel_z])
@@ -661,6 +662,8 @@ def main(argv=None):
                 policy = runner.get_inference_policy(device=wrapped.device)
                 term, robot = base.command_manager.get_term("base_velocity"), base.scene["robot"]
                 device, count = base.device, len(cases)
+                if research and hasattr(term,"nominal_xy"):
+                    metadata["nominal_wheel_xy"] = term.nominal_xy.detach().cpu().tolist()
                 theta = torch.tensor([c["angle"] for c in cases], device=device) * math.pi / 180
                 normal = torch.stack((-torch.sin(theta), torch.zeros_like(theta), torch.cos(theta)), dim=-1)
                 if args.stage1_gate:

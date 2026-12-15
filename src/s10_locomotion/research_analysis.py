@@ -203,6 +203,10 @@ def plot_results(paths,output,category="all",detail=False):
             for j,stop in enumerate(row["standing"]):
                 flat.append(dict(common,segment=j,**{"standing/"+k:v for k,v in stop.items()}))
     write_csv(out/"trials.csv",flat)
+    (out/"availability.json").write_text(json.dumps({
+        label: {"estimator": "available" if "research_estimate" in a else "N/A",
+                "gait": "available" if m["task"].endswith("Walk") else "N/A"}
+        for label,(m,a,_) in zip(labels,results)},indent=2))
     grouped=defaultdict(list)
     for label,(_,_,rows) in zip(labels,results):
         for row in rows:
@@ -258,7 +262,14 @@ def plot_results(paths,output,category="all",detail=False):
                     col=colors[j%len(colors)]
                     # Each trial's own first position; the final stop displacement is in CSV.
                     a=dict(a)
-                    a["body_displacement"]=np.linalg.norm(a["research_root_position"][...,:2]-a["research_root_position"][:1,...,:2],axis=-1)[...,None]
+                    pos=a["research_root_position"][...,:2]
+                    d=np.full(pos.shape[:2],np.nan)
+                    for i in ids:
+                        valid=valid_mask(a,m["cases"][i],i)
+                        stop=~np.any(np.abs(a.get("research_requested",a["research_command"])[:,i])>1e-6,axis=1)
+                        for lo,hi in segments(stop & valid):
+                            d[lo:hi,i]=np.linalg.norm(pos[lo:hi,i]-pos[lo,i],axis=-1)
+                    a["body_displacement"]=d[...,None]
                     a["body_speed"]=np.linalg.norm(a["research_velocity"][...,:2],axis=-1)[...,None]
                     a["joint_rms"]=np.sqrt(np.mean(a["research_joint_error"]**2,axis=-1))[...,None]
                     a["wheel_rms"]=np.sqrt(np.mean(a["research_wheel_speed"]**2,axis=-1))[...,None]*RADIUS
@@ -292,9 +303,29 @@ def plot_results(paths,output,category="all",detail=False):
                     ax.axvline(push_s,color="gray",linestyle=":")
             save_figure(fig,out,kind+"_"+suffix)
             plt.close(fig)
+        if "standing" in tags and category in ("all","standing"):
+            for field,names,unit in (("research_wheel_speed",LEGS,"rad/s"),
+                ("research_width",("Front","Rear"),"m"),("research_angles",("Roll","Pitch"),"deg"),
+                ("research_height",("Height",),"m")):
+                fig,axes=plt.subplots(len(names),1,figsize=(7,2.3*len(names)),sharex=True,squeeze=False)
+                for j,(m,a,_) in enumerate(results):
+                    a=dict(a)
+                    if a[field].ndim==2:
+                        a[field]=a[field][...,None]
+                    for k,label in enumerate(names):
+                        ax=axes[k,0]
+                        line(ax,a,m,ids,field,k,labels[j],colors[j%len(colors)])
+                        ax.set_ylabel(f"{label} ({unit})")
+                        if push_s is not None:
+                            ax.axvline(push_s,color="gray",linestyle=":")
+                axes[0,0].legend(fontsize=8)
+                axes[-1,0].set_xlabel("Time (s)")
+                axes[-1,0].set_xlim(0,duration)
+                save_figure(fig,out,f"standing_{field}_{suffix}")
+                plt.close(fig)
         if "gait" in tags and category in ("all","gait"):
             for j,(m,a,_) in enumerate(results):
-                fig,axes=plt.subplots(3,1,figsize=(8,6),sharex=True)
+                fig,axes=plt.subplots(4,1,figsize=(8,8),sharex=True)
                 ts=a["research_time"]
                 i=ids[0]
                 valid=valid_mask(a,m["cases"][i],i)
@@ -307,7 +338,10 @@ def plot_results(paths,output,category="all",detail=False):
                 if "gait_frequency_hz" in a:
                     axes[2].plot(ts,np.where(valid,a["gait_frequency_hz"][:,i],np.nan),label="Frequency")
                 axes[2].set_ylabel("Frequency (Hz)")
-                axes[2].set_xlabel("Time (s)")
+                if "gait_duty" in a:
+                    axes[3].plot(ts,np.where(valid,a["gait_duty"][:,i],np.nan))
+                axes[3].set_ylabel("Duty factor")
+                axes[3].set_xlabel("Time (s)")
                 axes[0].set_title(labels[j]+" / "+name+" / repeat 0")
                 save_figure(fig,out,f"gait_{suffix}_{j}")
                 plt.close(fig)
@@ -344,7 +378,132 @@ def plot_results(paths,output,category="all",detail=False):
                     ax.legend()
                     save_figure(fig,out,f"{kind}_{axis}_{mode}_rmse")
                 plt.close(fig)
+    plot_overviews(results,labels,colors,out,category,plt)
     return out
+
+
+def plot_overviews(results, labels, colors, out, category, plt):
+    """Compact aggregate charts. Each trial contributes one statistic to its group."""
+    if category in ("all","tracking"):
+        for k,axis in enumerate(AXES):
+            fig,ax=plt.subplots(figsize=(6,4))
+            for j,(_,_,rows) in enumerate(results):
+                buckets=defaultdict(list)
+                for r in rows:
+                    cmd=r["command"]
+                    if r["terrain"]=="flat" and r["profile"]=="step" and cmd[k]!=0 and sum(x!=0 for x in cmd)==1:
+                        value=r["tracking"][axis+"_mean_actual"]
+                        if value is not None:
+                            buckets[cmd[k]].append(value)
+                if buckets:
+                    xs=sorted(buckets)
+                    ax.errorbar(xs,[np.mean(buckets[x]) for x in xs],
+                                yerr=[np.std(buckets[x],ddof=1) if len(buckets[x])>1 else 0 for x in xs],
+                                marker="o",label=labels[j],color=colors[j%len(colors)])
+            if ax.has_data():
+                lo,hi=ax.get_xlim()
+                ax.plot([lo,hi],[lo,hi],"k--",label="Ideal")
+                unit="rad/s" if axis=="Yaw" else "m/s"
+                ax.set(xlabel=f"Command {axis} ({unit})",ylabel=f"Actual {axis} ({unit})")
+                ax.legend()
+                save_figure(fig,out,f"mean_tracking_{axis}")
+            plt.close(fig)
+    for kind,axis_names in (("tracking",AXES),("estimator",("X","Y","Z"))):
+        if category not in ("all",kind):
+            continue
+        for grouping in (("terrain",) if kind=="tracking" else ("terrain","command","speed")):
+            for axis in axis_names:
+                modes=("active","inactive") if kind=="tracking" else ("",)
+                for mode in modes:
+                    model_buckets=[]
+                    for _,_,rows in results:
+                        buckets=defaultdict(list)
+                        for r in rows:
+                            if grouping=="terrain":
+                                group=(r["terrain"],r["angle"],r["amplitude"])
+                            elif grouping=="command":
+                                group=r["name"]
+                            else:
+                                group=round(float(np.linalg.norm(r["command"][:2])),3)
+                            v=r[kind].get(axis+("_"+mode if mode else ""),{}).get("rmse")
+                            if v is not None:
+                                buckets[group].append(v)
+                        model_buckets.append(buckets)
+                    groups=sorted(set().union(*(set(b) for b in model_buckets)))
+                    if not groups:
+                        continue
+                    fig,ax=plt.subplots(figsize=(max(6,len(groups)*.55),4))
+                    for j,buckets in enumerate(model_buckets):
+                        x=[];means=[];sd=[]
+                        for i,g in enumerate(groups):
+                            v=buckets.get(g,[])
+                            if v:
+                                x.append(i);means.append(np.mean(v));sd.append(np.std(v,ddof=1) if len(v)>1 else 0)
+                        if x:
+                            ax.errorbar(x,means,yerr=sd,fmt="o",color=colors[j%len(colors)],label=labels[j])
+                    ax.set_xticks(range(len(groups)),[str(g) for g in groups],rotation=70,ha="right")
+                    ax.set(ylabel="RMSE ("+("rad/s" if axis=="Yaw" else "m/s")+")",
+                           title=f"{kind.title()} {axis} {mode} by {grouping}")
+                    ax.legend()
+                    save_figure(fig,out,f"{kind}_{grouping}_{axis}_{mode}")
+                    plt.close(fig)
+    if category in ("all","gait") and results[0][0]["task"].endswith("Walk"):
+        specs=(("Frequency","gait_frequency_hz","frequency","Hz"),
+               ("Duty factor","gait_duty","duty",""),
+               ("Stance time",None,"stance","s"),("Swing time",None,"swing","s"))
+        for title,key,observed,unit in specs:
+            fig,ax=plt.subplots(figsize=(7,4))
+            for j,(_,_,rows) in enumerate(results):
+                scheduled=defaultdict(list); measured=defaultdict(list)
+                for r in rows:
+                    if r["terrain"]!="flat" or r["name"]!="forward" or r["profile"]!="step" or not r["gait"]:
+                        continue
+                    g=r["gait"];speed=r["command"][0]
+                    f=g.get("gait_frequency_hz");d=g.get("gait_duty")
+                    target=g.get(key) if key else ((d if observed=="stance" else 1-d)/f if f and d is not None else None)
+                    if target is not None:
+                        scheduled[speed].append(target)
+                    actual=[g[leg][observed] for leg in LEGS if g[leg][observed] is not None]
+                    if actual:
+                        measured[speed].append(float(np.mean(actual)))
+                for data,style,desc in ((scheduled,"o-","Scheduled"),(measured,"s--","Observed")):
+                    if data:
+                        x=sorted(data)
+                        ax.errorbar(x,[np.mean(data[v]) for v in x],yerr=[np.std(data[v],ddof=1) if len(data[v])>1 else 0 for v in x],
+                                    fmt=style,color=colors[j%len(colors)],label=labels[j]+" "+desc)
+            if ax.has_data():
+                ax.set(xlabel="Forward command (m/s)",ylabel=title+(" ("+unit+")" if unit else ""))
+                ax.legend()
+                save_figure(fig,out,"gait_"+observed+"_speed")
+            plt.close(fig)
+        # Reuse the actual scheduler and original nominal URDF; absence of assets is N/A.
+        notes=[]
+        fig,ax=plt.subplots(figsize=(7,4))
+        speed=np.linspace(.05,1.,100)
+        ax.plot(speed,speed*.6/2,"k--",label="Fixed 2 Hz / 0.6")
+        for j,(m,_,_) in enumerate(results):
+            try:
+                import torch
+                from s10_locomotion.assets.stage1_model import nominal_wheel_xy
+                from s10_locomotion.tasks.locomotion.config.s10.stage1.gait_scheduler import constrained_gait
+                # Evaluator stores the exact scheduler profile and nominal XY, not training defaults.
+                profile=m.get("scheduler_profile")
+                if profile is None:
+                    continue
+                cmd=torch.zeros(len(speed),3);cmd[:,0]=torch.tensor(speed,dtype=cmd.dtype)
+                nominal=cmd.new_tensor(m.get("nominal_wheel_xy") or nominal_wheel_xy())
+                f,d,feasible=constrained_gait(cmd,nominal,profile)
+                length=speed*d.cpu().numpy()/f.cpu().numpy()
+                ax.plot(speed,length,color=colors[j%len(colors)],label=labels[j]+" variable")
+                ax.scatter(speed[~feasible.cpu().numpy()],length[~feasible.cpu().numpy()],marker="x",color=colors[j%len(colors)])
+            except (ImportError,OSError,ValueError,RuntimeError) as exc:
+                notes.append(labels[j]+": "+str(exc))
+        ax.set(xlabel="Forward command (m/s)",ylabel="Theoretical stance travel (m)",title="Kinematic estimate, not measured foot travel")
+        ax.legend()
+        save_figure(fig,out,"gait_theoretical_stance_travel")
+        plt.close(fig)
+        if notes:
+            (out/"theoretical_unavailable.txt").write_text("\n".join(notes))
 
 
 def main(argv=None):
