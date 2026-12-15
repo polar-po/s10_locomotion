@@ -116,11 +116,16 @@ class _Stage1KeyboardMixin:
         viewer = next((viz for viz in self._env.sim.visualizers if viz.cfg.visualizer_type == "newton_gl"), None)
         if viewer is None:
             raise RuntimeError("키보드 재생에는 --viz newton_gl이 필요합니다.")
-        learned = self.limits.tolist() if self.cfg.improved_control and not self.cfg.keyboard_untrained else None
-        if hasattr(self, "keyboard_speed_stages") and not self.cfg.keyboard_untrained:
-            requested = stage1_keyboard_velocity(viewer.is_key_down, self.cfg)
-            learned = capability_keyboard_limits(self, requested)
-        target = stage1_keyboard_velocity(viewer.is_key_down, self.cfg, learned)
+        panel = getattr(self, "speed_panel", None)
+        if panel is None:
+            learned = self.limits.tolist() if self.cfg.improved_control and not self.cfg.keyboard_untrained else None
+            if hasattr(self, "keyboard_speed_stages") and not self.cfg.keyboard_untrained:
+                requested = stage1_keyboard_velocity(viewer.is_key_down, self.cfg)
+                learned = capability_keyboard_limits(self, requested)
+            target = stage1_keyboard_velocity(viewer.is_key_down, self.cfg, learned)
+        else:
+            target = panel.target(self)
+            self.cfg.keyboard_raw = panel.raw_commands
         if target != self._last_target:
             self.segment_age.zero_()
             if self.cfg.improved_control:
@@ -206,6 +211,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--telemetry-output", type=Path, help="자동 저장 폴더 대신 사용할 새 경로 (기본: results/play_control/실행시각)"
     )
+    parser.add_argument("--speed-ui", action="store_true", help="별도 속도 조작 창 (창에 포커스를 두고 IJKL/UO 조작)")
     parser.add_argument("--raw_commands", action="store_true", help="v5 키보드 명령을 완충 없이 즉시 바꿉니다.")
     parser.add_argument(
         "--untrained_limits", action="store_true", help="v5 Shift에서 학습 도달 상한 대신 최종 목표 상한을 사용합니다."
@@ -348,6 +354,7 @@ def main(argv=None):
     with launch_simulation(env_cfg, args):
         env = gym.make(args.task, cfg=env_cfg)
         telemetry = None
+        panel = None
         try:
             wrapped = RslRlVecEnvWrapper(env, clip_actions=agent_cfg.clip_actions)
             runner = create_playback_runner(wrapped, agent_cfg)
@@ -362,6 +369,14 @@ def main(argv=None):
                 else:
                     restore_progress(env.unwrapped, state)
             policy = runner.get_inference_policy(device=wrapped.device)
+            if args.speed_ui:
+                from s10_locomotion.playback_ui import SpeedPanel
+
+                if not isinstance(term, Stage1VelocityCommand):
+                    raise ValueError("--speed-ui는 Stage1 Task에서만 지원합니다.")
+                panel = SpeedPanel(term, capability_keyboard_limits, args.untrained_limits, args.raw_commands)
+                term.speed_panel = panel
+                print("속도 조작 창에 포커스를 두고 I/K/J/L/U/O를 누르세요. 창 닫기/포커스 해제 시 정지합니다.")
             obs = wrapped.get_observations()
             frame_robot(env.unwrapped)
             command_cfg = env_cfg.commands.base_velocity
@@ -412,6 +427,8 @@ def main(argv=None):
                 nonlocal obs
                 if not env.unwrapped.sim.is_running():
                     raise KeyboardInterrupt
+                if panel is not None:
+                    panel.pump()
                 action = policy(obs)
                 if telemetry is not None:
                     telemetry.begin(obs, action, policy)
@@ -419,10 +436,14 @@ def main(argv=None):
                 if telemetry is not None:
                     telemetry.end(dones)
                 policy.reset(dones)
+                if panel is not None:
+                    panel.show_command(term.command[0].detach().cpu().tolist())
 
             # 추론만 수행합니다. learn/save/export를 호출하지 않습니다.
             run_playback(step, dt=env.unwrapped.step_dt, args_cli=args, env_cfg=env_cfg)
         finally:
+            if panel is not None:
+                panel.close()
             close_env(env)
             if telemetry is not None:
                 telemetry.close()

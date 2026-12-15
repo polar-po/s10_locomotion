@@ -112,6 +112,9 @@ class RandomPDActuator(DelayedPDActuator):
         joint_pos: torch.Tensor,
         joint_vel: torch.Tensor,
     ) -> ArticulationActions:
+        # Opt-in evaluation hook: no copies or logging during normal training/play.
+        diagnostic = getattr(self, "diagnostic_callback", None)
+        target_before_delay = control_action.joint_velocities.clone() if diagnostic is not None else None
         # Apply delay to control commands
         control_action.joint_positions = self.positions_delay_buffer.compute(
             control_action.joint_positions
@@ -135,6 +138,10 @@ class RandomPDActuator(DelayedPDActuator):
 
         # Clip with velocity-dependent saturation and apply motor strength
         self.applied_effort = self._clip_effort(self.computed_effort) * self.motor_strength
+
+        if diagnostic is not None:
+            diagnostic(target_before_delay, control_action.joint_velocities, joint_vel,
+                       self.computed_effort, self.applied_effort, self.random_damping)
 
         control_action.joint_efforts = self.applied_effort
         control_action.joint_positions = None
