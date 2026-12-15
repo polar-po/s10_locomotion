@@ -48,7 +48,9 @@ def main():
         row.update(status="completed" if proc.returncode == 0 else "failed", returncode=proc.returncode)
         (root / "matrix.json").write_text(json.dumps(manifest, indent=2))
         if proc.returncode:
-            raise SystemExit(f"Variant {name} failed. See {root / (name + '.log')}")
+            log_path = root / (name + ".log")
+            print("\n".join(log_path.read_text(errors="replace").splitlines()[-60:]), file=sys.stderr)
+            raise SystemExit(f"Variant {name} failed. See {log_path}")
     print(f"Completed: {root}")
 
 

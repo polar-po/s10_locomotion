@@ -211,7 +211,7 @@ def parse_args(argv=None):
     parser.add_argument(
         "--telemetry-output", type=Path, help="자동 저장 폴더 대신 사용할 새 경로 (기본: results/play_control/실행시각)"
     )
-    parser.add_argument("--speed-ui", action="store_true", help="별도 속도 조작 창 (창에 포커스를 두고 IJKL/UO 조작)")
+    parser.add_argument("--speed-ui", action="store_true", help="Newton 뷰어 내부 키별 속도 조작 패널 (학습 상한 기본 해제)")
     parser.add_argument("--raw_commands", action="store_true", help="v5 키보드 명령을 완충 없이 즉시 바꿉니다.")
     parser.add_argument(
         "--untrained_limits", action="store_true", help="v5 Shift에서 학습 도달 상한 대신 최종 목표 상한을 사용합니다."
@@ -374,9 +374,11 @@ def main(argv=None):
 
                 if not isinstance(term, Stage1VelocityCommand):
                     raise ValueError("--speed-ui는 Stage1 Task에서만 지원합니다.")
-                panel = SpeedPanel(term, capability_keyboard_limits, args.untrained_limits, args.raw_commands)
+                viewer = next(viz for viz in env.unwrapped.sim.visualizers if viz.cfg.visualizer_type == "newton_gl")
+                panel = SpeedPanel(term, capability_keyboard_limits, viewer, args.raw_commands)
+                panel.attach()
                 term.speed_panel = panel
-                print("속도 조작 창에 포커스를 두고 I/K/J/L/U/O를 누르세요. 창 닫기/포커스 해제 시 정지합니다.")
+                print("Newton 뷰어의 S10 Keyboard Control 패널에서 속도를 설정하세요. 학습 상한 제한은 기본 해제입니다.")
             obs = wrapped.get_observations()
             frame_robot(env.unwrapped)
             command_cfg = env_cfg.commands.base_velocity
@@ -427,8 +429,6 @@ def main(argv=None):
                 nonlocal obs
                 if not env.unwrapped.sim.is_running():
                     raise KeyboardInterrupt
-                if panel is not None:
-                    panel.pump()
                 action = policy(obs)
                 if telemetry is not None:
                     telemetry.begin(obs, action, policy)

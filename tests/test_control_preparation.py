@@ -4,7 +4,7 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-from s10_locomotion.playback_ui import slider_command
+from s10_locomotion.playback_ui import SpeedPanel, slider_command
 from s10_locomotion.physics_diagnostics import configure_control_variant, spectrum_metrics, sweep_cases
 
 BOUNDS = ((-1.5, 1.5), (-0.25, 0.25), (-1, 1))
@@ -50,3 +50,25 @@ def test_cases_order():
     cases = sweep_cases(False,2)
     assert len(cases) == 48
     assert [c["angle"] for c in cases[::12]] == [0,3,5,8]
+
+def test_panel_defaults_to_requested_speed_and_optional_limit():
+    keys = {"i"}
+    viewer = NS(is_key_down=keys.__contains__)
+    term = NS(cfg=NS(ranges=NS(lin_vel_x=(-1.5,1.5),lin_vel_y=(0,0),ang_vel_z=(-1,1)),
+                    initial_ranges=((-0.5,0.5),(0,0),(-0.4,0.4)),improved_control=True),
+              keyboard_speed_stages={})
+    panel = SpeedPanel(term, lambda term, request: term.cfg.initial_ranges, viewer)
+    panel.set_value(0, 1.5)
+    assert panel.target(term) == (1.5,0,0)
+    assert panel.outside
+    panel.limit = True
+    assert panel.target(term) == (0.5,0,0)
+    panel.limit = False
+    keys.add("x")
+    assert panel.target(term) == (0,0,0)
+    keys.remove("x")
+    assert panel.target(term) == (0,0,0)
+    keys.clear()
+    assert panel.target(term) == (0,0,0)
+    keys.add("i")
+    assert panel.target(term) == (1.5,0,0)

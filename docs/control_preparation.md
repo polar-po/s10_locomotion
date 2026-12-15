@@ -7,20 +7,18 @@ PD gain 및 물리 dt는 아직 결정하지 않습니다. GPU/GUI 통합 실행
 
 기존 play 명령에 `--speed-ui`를 추가합니다.
 
-    python scripts/play.py --task Research-S10-Stage1V15-Drive --checkpoint /path/model.pt --speed-ui
+    python scripts/play.py --keyboard --task Research-S10-Stage1V15-Drive --checkpoint /path/model.pt --speed-ui
 
-기존 Newton 시각화 창과 별도 Tk 조작 창을 배치합니다. **조작 창에 포커스를
-두고** I/K/J/L/U/O를 누릅니다. 각 키의 크기를 슬라이더 또는 숫자 입력 후 Enter로
-설정합니다. X, 키 해제, 포커스 손실, 조작 창 닫기는 정지 목표를 전달합니다.
-창 닫은 뒤에는 legacy 키보드로 자동 복귀하지 않습니다. 다시 시작하세요.
+Newton 시각화 창의 기존 S10 Speed/Live Plots와 같은 UI 영역에
+S10 Keyboard Control 패널이 표시됩니다. I/K/J/L/U/O는 기존 뷰어에서 조작합니다.
+슬라이더 Ctrl+click으로 숫자를 직접 입력합니다. X/키 해제/STOP은 정지 목표입니다.
+슬라이더 편집 중에는 이동 입력을 차단합니다. X/STOP은 기계적 긴급 제동이 아닙니다.
+학습 상한 제한은 기본 해제이며, 체크를 켜면 학습 도달 범위로 제한합니다.
+Requested / Target / Ramp command를 구분하고 학습 상한 밖의 입력에는 경고합니다.
+Drive의 Y 범위가 0이면 해당 슬라이더를 비활성화합니다.
 기존 명령 ramp를 유지하고 Raw commands로 즉시 명령을 선택할 수 있습니다.
-X/STOP은 목표 정지이며 기계적 긴급 제동이 아닙니다.
-Drive의 Y 슬라이더는 최종 명령 범위가 0일 때 비활성입니다.
-학습 상한 제한 체크를 끄면 설정된 최종 범위 안에서 학습 상한 외 명령을 보낼 수 있습니다.
-기존 체크포인트의 학습 상한 메타데이터가 없으면 초기 범위가 보수적 대용값입니다.
-GUI가 필요 없으면 기존 명령 그대로 실행합니다. Tk가 없는 경우 해당 Python
-환경의 tkinter 지원을 설치/확인하세요. Viewer 창에서 조작하는 legacy 방식은 변경하지 않습니다.
-GUI 이벤트는 simulation step에서 처리되므로 pause 동안 UI 반응이 지연될 수 있습니다.
+기존 키보드 모드는 --speed-ui 없이 그대로 사용할 수 있습니다.
+공유 IsaacLab의 UI API를 수정하지 않습니다. GUI 통합은 실제 로컬 버전에서 검증해야 합니다.
 
 ## 제어주기 비교
 
