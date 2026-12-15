@@ -58,3 +58,10 @@ training guard를 따릅니다. 결과 경로는 새 디렉터리여야 합니�
 
 이 브랜치의 코드 작성 환경에는 S10 GPU 시뮬레이터가 없으므로 실제 실행 결과를
 보장하지 않습니다. 로컬에서 먼저 A 한 조건과 GUI를 확인한 뒤 전체 비교를 수행하세요.
+
+### Fixed evaluation terrain mapping
+
+Each fixed planar evaluation column now has its own incline configuration in case
+order, since the root reset and support reward index the configuration list by
+terrain column. This avoids out-of-range indexing when there are more cases than
+distinct slope types. Existing training terrain configurations are not changed.

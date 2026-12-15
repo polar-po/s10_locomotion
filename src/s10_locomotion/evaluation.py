@@ -151,6 +151,20 @@ def cases_for(walking, repeats=2, fast=False):
     return [dict(angle=a, name=n, command=c, repeat=r) for a in (0, 3, 5, 8) for n, c in specs for r in range(repeats)]
 
 
+def evaluation_incline_columns(cases):
+    """One equally weighted configuration per fixed benchmark column."""
+    if not cases:
+        raise ValueError("evaluation cases cannot be empty")
+    configs = {}
+    for column, case in enumerate(cases):
+        angle = case["angle"]
+        label = "flat" if angle == 0 else f"slope_{angle}"
+        if label in configs:
+            label = f"{label}_column_{column}"
+        configs[label] = InclineCfg(proportion=1 / len(cases), angle_degrees=angle)
+    return configs
+
+
 def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stage1_gate=False, transition=False):
     cfg.seed = seed
     cfg.scene.num_envs = len(cases)
@@ -176,10 +190,11 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
     generator.size = (48.0 if fast else 24.0, 8.0)
     generator.num_rows, generator.num_cols = 1, len(cases)
     generator.border_width, generator.seed, generator.use_cache = 0, seed, False
-    generator.sub_terrains = {
-        ("flat" if angle == 0 else f"slope_{angle}"): InclineCfg(proportion=0.25, angle_degrees=angle)
-        for angle in (0, 3, 5, 8)
-    }
+    # Each environment has its own terrain column. The reset and support
+    # reward index sub_terrains by that column, not by the unique slope kind.
+    # Match the configuration list to the actual column order.
+    generator.sub_terrains = evaluation_incline_columns(cases)
+    generator.curriculum = True
     if stage1_gate:
         from s10_locomotion.stage1_gate import terrain_columns
         from s10_locomotion.tasks.locomotion.config.s10.stage1.terrains import LowRoughTerrainCfg

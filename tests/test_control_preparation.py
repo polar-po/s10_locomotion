@@ -72,3 +72,17 @@ def test_panel_defaults_to_requested_speed_and_optional_limit():
     assert panel.target(term) == (0,0,0)
     keys.add("i")
     assert panel.target(term) == (1.5,0,0)
+
+def test_fixed_evaluation_has_one_incline_config_per_column():
+    from s10_locomotion.evaluation import configure_evaluation
+    from s10_locomotion.tasks.locomotion.config.s10.stage1.env_cfg_v15 import S10Stage1DriveV15EnvCfg
+
+    cfg = S10Stage1DriveV15EnvCfg()
+    cases = sweep_cases(False, 2)
+    configure_evaluation(cfg, cases, transition=True)
+    generator = cfg.scene.terrain.terrain_generator
+    configs = list(generator.sub_terrains.values())
+    assert generator.curriculum
+    assert generator.num_cols == len(configs) == len(cases) == 48
+    assert [c.angle_degrees for c in configs] == [case["angle"] for case in cases]
+    assert sum(c.proportion for c in configs) == pytest.approx(1.0)
