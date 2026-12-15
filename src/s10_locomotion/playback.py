@@ -378,7 +378,7 @@ def main(argv=None):
                 panel = SpeedPanel(term, capability_keyboard_limits, viewer, args.raw_commands)
                 panel.attach()
                 term.speed_panel = panel
-                print("Newton 뷰어의 S10 Keyboard Control 패널에서 속도를 설정하세요. 학습 상한 제한은 기본 해제입니다.")
+                print("Newton 뷰어 오른쪽의 S10 Keyboard Control 창에서 속도를 설정하세요. 학습 상한 제한은 기본 해제입니다.")
             obs = wrapped.get_observations()
             frame_robot(env.unwrapped)
             command_cfg = env_cfg.commands.base_velocity

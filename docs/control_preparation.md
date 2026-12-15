@@ -9,8 +9,9 @@ PD gain 및 물리 dt는 아직 결정하지 않습니다. GPU/GUI 통합 실행
 
     python scripts/play.py --keyboard --task Research-S10-Stage1V15-Drive --checkpoint /path/model.pt --speed-ui
 
-Newton 시각화 창의 기존 S10 Speed/Live Plots와 같은 UI 영역에
-S10 Keyboard Control 패널이 표시됩니다. I/K/J/L/U/O는 기존 뷰어에서 조작합니다.
+Newton 시각화 창 내부 오른쪽에 독립적인 S10 Keyboard Control 창이 표시됩니다.
+기존 S10 Speed/Live Plots는 왼쪽에 유지됩니다. 별도 OS 창은 생성하지 않으며
+조작 창의 위치와 크기는 뷰어에서 조절할 수 있습니다. I/K/J/L/U/O는 기존 뷰어에서 조작합니다.
 슬라이더 Ctrl+click으로 숫자를 직접 입력합니다. X/키 해제/STOP은 정지 목표입니다.
 슬라이더 편집 중에는 이동 입력을 차단합니다. X/STOP은 기계적 긴급 제동이 아닙니다.
 학습 상한 제한은 기본 해제이며, 체크를 켜면 학습 도달 범위로 제한합니다.
