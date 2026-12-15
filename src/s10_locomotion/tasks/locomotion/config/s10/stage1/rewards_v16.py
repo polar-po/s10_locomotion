@@ -2,7 +2,7 @@
 
 import torch
 
-from .commands import stopped
+from .commands import gait_stance_time, stopped
 from .rewards import drive_contact as previous_drive_contact
 from .rewards import quiet_legs as previous_quiet_legs
 from .rewards import state, unit_error
