@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from s10_locomotion.physics_diagnostics import VARIANTS, FIXED_PD_VARIANTS
+from s10_locomotion.physics_diagnostics import VARIANTS, FIXED_PD_VARIANTS, FIXED_PD_SUBSTEPS
 
 
 def main():
@@ -42,10 +42,11 @@ def main():
         if args.randomized:
             command.append("--randomized")
         if fixed:
-            command.extend(["--pd-dt", str(pd_dt)])
+            command.extend(["--pd-dt", str(pd_dt), "--solver-substeps", str(FIXED_PD_SUBSTEPS[name])])
         if not args.no_physics_trace:
             command.append("--joint-physics-trace" if fixed or args.all_joint_trace else "--physics-trace")
-        row = dict(variant=name, dt=dt, pd_dt=pd_dt, damping=damping, command=command, status="running")
+        row = dict(variant=name, dt=dt, pd_dt=pd_dt, damping=damping,
+                   solver_substeps=FIXED_PD_SUBSTEPS.get(name), command=command, status="running")
         manifest.append(row)
         (root / "matrix.json").write_text(json.dumps(manifest, indent=2))
         with (root / (name + ".log")).open("x") as log:

@@ -108,3 +108,36 @@ reset 오염 창은 제외한다. 100Hz Nyquist의 위상 의존성과 스펙트
 수백 MB 이상의 디스크와 동기화 비용을 쓰므로 반복 수 증가 전에 용량을 확인한다.
 nominal과 randomized는 새 폴더에 따로 실행한다. 원래 발진 사례의 동일 초기 상태
 고정 replay 및 실제 모터와 대조는 후속 검증이다. 이 변경은 GPU 실행 미검증이다.
+
+
+## 내부 적분 수렴성 비교 (PD 200 Hz 유지)
+
+공유 Isaac Lab 기준 commit e3f7d9ff1f5d7f8280de3ece9000b7117f66bcf4의
+`NewtonManager.step`, `_run_solver_substeps`, `_simulate_physics_only`,
+`NewtonCfg` 및 `RoughPhysicsCfg`를 확인했다. 기존 preset은 num_substeps=2,
+implicitfast, use_mujoco_contacts=False이며 collision_decimation=0이면
+외부 tick당 collision pipeline 호출 1회, 내부 적분 dt=외부 dt/num_substeps다.
+외부 explicit PD는 solver substep마다 다시 계산하지 않는다.
+
+| Variant | outer dt | PD dt | substeps | solver dt | external collision period |
+|---|---:|---:|---:|---:|---:|
+| A_FIXED | 5ms | 5ms | 2 | 2.5ms | 5ms |
+| S4 | 5ms | 5ms | 4 | 1.25ms | 5ms |
+| S10 | 5ms | 5ms | 10 | 0.5ms | 5ms |
+| C_FIXED | 2.5ms | 5ms | 2 | 1.25ms | 2.5ms |
+| E_FIXED | 1ms | 5ms | 2 | 0.5ms | 1ms |
+
+    python scripts/test_control_period.py --checkpoint /path/model.pt --output results/solver_convergence --variants A_FIXED S4 S10 C_FIXED E_FIXED
+
+모두 policy 20ms, PD 5ms, 기존 Gain과 지연 tick을 유지한다.
+S4/S10은 원래 외부 tick 및 접촉 재검출 주기를 유지한 채 내부 적분 횟수만 바꾼다.
+같은 solver dt인 S4/C_FIXED 및 S10/E_FIXED의 비교에는 외부 충돌·센서·기타
+갱신 차이도 포함되므로 순수 접촉 요인 분리로 해석하지 않는다.
+기존 preset이 다르거나 launcher가 physics 설정을 덮는 경우 명시적으로 거부한다.
+초기화 후 manager의 실제 substep 수, solver dt 및 collision_decimation을 확인하고
+metadata.json의 runtime_solver_timing에 저장한다. 내부 적분 시각별 상태를
+추가로 기록하는 것은 아니다. S4/S10의 관절 원자료는 외부 200Hz 샘플이며
+100Hz보다 높은 주파수는 식별 불가하다. C_FIXED/E_FIXED도 내부 solver 샘플이 아니다.
+공통 80~100Hz 대역과 원시 파형, 추종, 정지 및 reset을 비교한다.
+발진 재현 실패는 해결 증명이 아니고, 단일 정책의 성능 향상도 sim2real 입증이 아니다.
+기존 A~E 기본 실행과 기존 학습 설정은 그대로 유지한다. GPU 실행 미검증.

@@ -108,3 +108,41 @@ def test_common_frequency_band_uses_physical_frequency_not_nyquist_fraction():
         x = np.cos(2 * np.pi * 90 * time)
         assert band_rms(x, dt) == pytest.approx(2 ** -0.5)
         assert band_rms(np.cos(2 * np.pi * 10 * time), dt) < 1e-12
+
+
+@pytest.mark.parametrize("name,substeps,dt,hold", [
+    ("A_FIXED", 2, 0.005, 1), ("S4", 4, 0.005, 1), ("S10", 10, 0.005, 1),
+    ("C_FIXED", 2, 0.0025, 2), ("E_FIXED", 2, 0.001, 5),
+])
+def test_solver_substep_variants_preserve_original_physics_parameters(name, substeps, dt, hold):
+    from isaaclab_newton.physics import NewtonCfg, MJWarpSolverCfg
+    from s10_locomotion.physics_diagnostics import (
+        FIXED_PD_VARIANTS, FIXED_PD_SUBSTEPS, configure_solver_substeps, solver_timing,
+    )
+    physics = NewtonCfg(num_substeps=2, collision_decimation=0,
+                         solver_cfg=MJWarpSolverCfg(integrator="implicitfast", use_mujoco_contacts=False))
+    wheel = NS(min_delay=0, max_delay=3, damping=0.8)
+    cfg = NS(sim=NS(dt=0.005, physics=physics, use_newton_actuators=False, render_interval=4),
+             decimation=4, scene=NS(robot=NS(actuators={"wheel":wheel})),
+             events=NS(randomize_actuator_gains=None))
+    before = physics.to_dict()
+    assert FIXED_PD_SUBSTEPS[name] == substeps
+    assert configure_control_variant(cfg, *FIXED_PD_VARIANTS[name], pd_dt=0.005) == hold
+    configure_solver_substeps(cfg, substeps)
+    assert physics.to_dict() == {**before, "num_substeps": substeps}
+    timing = solver_timing(cfg)
+    assert timing["solver_dt"] == pytest.approx(dt / substeps)
+    assert timing["collision_decimation"] == 0
+    assert cfg.sim.dt * cfg.decimation == pytest.approx(0.02)
+    assert wheel.max_delay == 3 and wheel.damping == 0.8
+
+
+def test_solver_substep_rejects_changed_collision_schedule():
+    from isaaclab_newton.physics import NewtonCfg, MJWarpSolverCfg
+    from s10_locomotion.physics_diagnostics import configure_solver_substeps
+    physics = NewtonCfg(num_substeps=2, collision_decimation=1,
+                         solver_cfg=MJWarpSolverCfg(use_mujoco_contacts=False))
+    cfg = NS(sim=NS(physics=physics, use_newton_actuators=False))
+    with pytest.raises(ValueError, match="collision pipeline"):
+        configure_solver_substeps(cfg, 4)
+    assert physics.num_substeps == 2

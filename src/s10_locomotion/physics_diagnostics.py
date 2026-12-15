@@ -16,7 +16,10 @@ FIXED_PD_VARIANTS = {
     "A_FIXED": (0.005, 0.8),
     "C_FIXED": (0.0025, 0.8),
     "E_FIXED": (0.001, 0.8),
+    "S4": (0.005, 0.8),
+    "S10": (0.005, 0.8),
 }
+FIXED_PD_SUBSTEPS = {"A_FIXED": 2, "C_FIXED": 2, "E_FIXED": 2, "S4": 4, "S10": 10}
 FIELDS = ("target_raw_radps", "target_delayed_radps", "velocity_before_radps",
           "requested_Nm", "applied_Nm", "random_damping")
 
@@ -59,6 +62,55 @@ def configure_control_variant(cfg, physics_dt=None, wheel_damping=None, pd_dt=No
     if hasattr(cfg.sim, "render_interval"):
         cfg.sim.render_interval = decimation
     return hold_steps
+
+
+def configure_solver_substeps(cfg, substeps):
+    """Change only the Newton MJWarp internal integration count, for evaluation."""
+    from isaaclab_newton.physics import NewtonCfg, MJWarpSolverCfg
+
+    if isinstance(substeps, bool) or not isinstance(substeps, int) or substeps < 1:
+        raise ValueError("solver substeps must be a positive integer")
+    physics = cfg.sim.physics
+    if not isinstance(physics, NewtonCfg) or not isinstance(physics.solver_cfg, MJWarpSolverCfg):
+        raise ValueError("solver substep comparison requires the resolved Newton MJWarp preset")
+    if physics.solver_cfg.use_mujoco_contacts or physics.collision_decimation != 0:
+        raise ValueError("expected original external Newton collision pipeline, once per outer tick")
+    if physics.num_substeps != 2:
+        raise ValueError("expected original two-substep preset; inspect the installed configuration")
+    if cfg.sim.use_newton_actuators:
+        raise ValueError("expected original explicit S10 actuators")
+    physics.num_substeps = substeps
+
+
+def solver_timing(cfg):
+    physics = cfg.sim.physics
+    n = getattr(physics, "num_substeps", None)
+    collision = getattr(physics, "collision_decimation", None)
+    solver = getattr(physics, "solver_cfg", None)
+    return dict(
+        solver_substeps=n,
+        solver_dt=float(cfg.sim.dt) / n if n else None,
+        collision_decimation=collision,
+        use_mujoco_contacts=getattr(solver, "use_mujoco_contacts", None),
+        integrator=getattr(solver, "integrator", None),
+    )
+
+
+def verify_solver_timing(cfg, expected_substeps):
+    """Read the actual initialized manager schedule; do not modify shared Lab."""
+    from isaaclab_newton.physics.newton_manager import NewtonManager
+
+    expected_dt = float(cfg.sim.dt) / expected_substeps
+    actual = dict(
+        solver_substeps=int(NewtonManager._num_substeps),
+        solver_dt=float(NewtonManager._solver_dt),
+        collision_decimation=int(NewtonManager._collision_decimation),
+    )
+    if (actual["solver_substeps"] != expected_substeps
+            or not math.isclose(actual["solver_dt"], expected_dt, rel_tol=0, abs_tol=1e-9)
+            or actual["collision_decimation"] != 0):
+        raise RuntimeError(f"actual Newton timing differs from requested timing: {actual}")
+    return actual
 
 
 def sweep_cases(walking, repeats):

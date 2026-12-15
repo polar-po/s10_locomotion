@@ -420,6 +420,7 @@ def main(argv=None):
     parser.add_argument("--physics-dt", type=float, help="진단 전용 물리 스텝; policy dt 20ms 유지")
     parser.add_argument("--wheel-damping", type=float, help="진단 전용 nominal wheel D")
     parser.add_argument("--pd-dt", type=float, help="진단 전용 PD 주기; 토크 영차 유지")
+    parser.add_argument("--solver-substeps", type=int, help="진단 전용 Newton 내부 적분 횟수")
     parser.add_argument("--joint-physics-trace", action="store_true", help="16개 관절 전체 물리 스텝 계측")
     parser.add_argument("--physics-trace", action="store_true", help="모든 wheel PD compute의 동일 시점 계측")
     parser.add_argument("--control-sweep", action="store_true", help="정지/직진/회전 및 고속 진단 명령")
@@ -452,7 +453,9 @@ def main(argv=None):
     sampled_pd = args.pd_dt is not None or args.joint_physics_trace
     if sampled_pd and args.physics_trace:
         parser.error("전체 관절 계측과 기존 wheel-only 계측은 별도로 실행하세요.")
-    diagnostic = args.physics_dt is not None or args.wheel_damping is not None or args.physics_trace or args.control_sweep or sampled_pd
+    diagnostic = (args.physics_dt is not None or args.wheel_damping is not None
+                  or args.physics_trace or args.control_sweep or sampled_pd
+                  or args.solver_substeps is not None)
     if diagnostic and (cfg.stage1_revision != 15 or args.stage1_gate or args.fast):
         parser.error("제어 진단은 v15의 일반 평가만 지원합니다. 완료 gate와 분리하세요.")
     if args.control_sweep:
@@ -465,6 +468,14 @@ def main(argv=None):
         from s10_locomotion.physics_diagnostics import configure_control_variant
 
         hold_steps = configure_control_variant(cfg, args.physics_dt, args.wheel_damping, args.pd_dt)
+    if args.solver_substeps is not None:
+        from s10_locomotion.physics_diagnostics import configure_solver_substeps
+
+        if getattr(args, "physics", None):
+            parser.error("solver substep 비교에서는 launcher physics override를 사용할 수 없습니다.")
+        configure_solver_substeps(cfg, args.solver_substeps)
+    from s10_locomotion.physics_diagnostics import solver_timing
+
     agent = handle_deprecated_rsl_rl_cfg(agent, check_rsl_rl_version())
     agent.algorithm.symmetry_cfg = None
     output = args.output.resolve()
@@ -483,6 +494,7 @@ def main(argv=None):
         physics_dt=float(cfg.sim.dt),
         pd_dt=float(cfg.sim.dt) * hold_steps,
         pd_hold_steps=hold_steps,
+        **solver_timing(cfg),
         joint_physics_trace=args.joint_physics_trace,
         decimation=int(cfg.decimation),
         wheel_damping=float(cfg.scene.robot.actuators["wheel"].damping),
@@ -521,6 +533,11 @@ def main(argv=None):
             try:
                 wrapped = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
                 base = env.unwrapped
+                if args.solver_substeps is not None:
+                    from s10_locomotion.physics_diagnostics import verify_solver_timing
+
+                    metadata["runtime_solver_timing"] = verify_solver_timing(cfg, args.solver_substeps)
+                    (output / "metadata.json").write_text(json.dumps(metadata, indent=2))
                 runner = create_playback_runner(wrapped, agent)
                 runner.load(str(args.checkpoint.resolve()), map_location=wrapped.device)
                 policy = runner.get_inference_policy(device=wrapped.device)
