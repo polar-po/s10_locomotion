@@ -45,7 +45,7 @@ def observation_reflection(env, group, device):
         elif name == "gait_phase":
             # 좌우 반전은 trot 위상에 반 주기를 더합니다.
             sign[:] = -1
-        elif name == "gait_frequency":
+        elif name in {"gait_frequency", "gait_duty"}:
             pass  # 주파수는 좌우 반전에서 불변입니다.
         elif name == "wheel_contacts":
             order = order.new_tensor([1, 0, 3, 2])

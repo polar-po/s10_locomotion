@@ -7,6 +7,16 @@ from . import agents
 
 for mode, config_name in (("Drive", "S10Stage1Drive"), ("Walk", "S10Stage1Walk")):
     gym.register(
+        id=f"Research-S10-Stage1V15-{mode}",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v15:{config_name}V15EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v15:{config_name}V15PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
+    gym.register(
         id=f"Research-S10-Stage1V14-{mode}",
         entry_point="isaaclab.envs:ManagerBasedRLEnv",
         disable_env_checker=True,

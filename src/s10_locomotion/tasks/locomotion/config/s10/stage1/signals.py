@@ -18,6 +18,52 @@ def yaw_velocity(data):
     return data.root_ang_vel_w.torch[:, 2]
 
 
+def axis_tracking(command, velocity, profile):
+    """명령 축별 오차. 평가 스케일은 보상 폭과 독립이며 모든 단위는 m/s, rad/s입니다.
+
+    profile: relative, active_floor, inactive, deadband, blend_start, active_cap.
+    명령은 yaw-aligned XY와 world-Z yaw rate, velocity도 같은 좌표계입니다.
+    """
+    magnitude = command.abs()
+
+    def parameter(name):
+        return torch.as_tensor(profile[name], dtype=command.dtype, device=command.device)
+
+    threshold = parameter("deadband")
+    start = parameter("blend_start")
+    active = magnitude >= threshold
+    blend = ((magnitude - start) / (threshold - start)).clamp(0, 1)
+    blend = blend.square() * (3 - 2 * blend)
+    tolerance = torch.maximum(profile["relative"] * magnitude, parameter("active_floor"))
+    # 작은 활성 명령에서도 완전 정지가 성공할 수 없게 합니다.
+    tolerance = tolerance.minimum(profile["active_cap"] * torch.maximum(magnitude, threshold))
+    tolerance = torch.lerp(parameter("inactive").expand_as(command), tolerance, blend)
+    error = velocity - command
+    ratio = error.abs() / tolerance.clamp_min(1e-6)
+    qualities = 1 / (1 + ratio.square())
+    return {
+        "error": error,
+        "active": active,
+        "blend": blend,
+        "tolerance": tolerance,
+        "quality": qualities,
+        "passed": (ratio <= 1).all(-1),
+    }
+
+
+def pseudo_huber(ratio):
+    """작은 오차는 제곱, 큰 오차는 선형. 포화 또는 물리 엔진 미분을 사용하지 않습니다."""
+    # sqrt(1+x*x)-1의 작은 x에서의 cancellation을 피합니다.
+    return 2 * ratio.square() / (torch.sqrt(1 + ratio.square()) + 1)
+
+
+def balanced_phase_rates(stance_expected, stance_good, swing_expected, swing_good):
+    """마지막 차원은 다리입니다. 스윙 없는 다리는 좋은 스윙 표본으로 채우지 않습니다."""
+    stance = stance_good / stance_expected.clamp_min(1)
+    swing = torch.where(swing_expected > 0, swing_good / swing_expected.clamp_min(1), 0.0)
+    return torch.minimum(stance.mean(-1), swing.mean(-1))
+
+
 def roll_pitch(data):
     gravity = data.projected_gravity_b.torch
     return torch.stack((torch.atan2(-gravity[:, 1], -gravity[:, 2]), torch.asin(gravity[:, 0].clamp(-1, 1))), dim=1)
@@ -127,6 +173,28 @@ def adaptive_support_state(env, contacts=None, ground=None):
         "quiet": (linear_speed <= profile["linear_speed_mps"][0])
         & (yaw_speed <= profile["yaw_speed_radps"][0])
         & (wheel_speed <= profile["wheel_speed_mps"][0]),
+    }
+
+
+def stop_recovery_state(env, support, ground):
+    """복원 평가용 관절 오차와 정지 형상 비율. 보상·승급 기준은 변경하지 않습니다."""
+    term = env.command_manager.get_term("base_velocity")
+    data = env.scene["robot"].data
+    error = data.joint_pos.torch[:, term.leg_ids] - data.default_joint_pos.torch[:, term.leg_ids]
+    local = wheel_centers_body_xy(data, term.wheel_ids)
+    params = env.cfg.rewards.support_width.params
+    low, high = params["terrain_span"]
+    adaptation = ((ground.amax(1) - ground.amin(1) - low) / (high - low)).clamp(0, 1)
+    tolerance = local.new_tensor(params["stop_xy"])[None, None]
+    tolerance = tolerance + adaptation[:, None, None] * local.new_tensor(params["terrain_extra"])
+    geometry = (local - nominal_wheel_xy_tensor(term, local)).abs() / tolerance
+    hits = env.scene["height_scanner"].data.ray_hits_w.torch
+    valid = (torch.isfinite(hits).all(-1) & (hits.abs().amax(-1) < 1e6)).float().mean(1)
+    return {
+        "posture_error_rad": error,
+        "recovery_posture_ratio": support["ratios"][:, 4],
+        "recovery_geometry_ratio": geometry.amax((1, 2)),
+        "recovery_valid": valid >= term.cfg.support_profile["valid_ray_fraction"],
     }
 
 

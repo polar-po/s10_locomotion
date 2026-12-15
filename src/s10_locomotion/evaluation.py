@@ -32,8 +32,10 @@ from s10_locomotion.playback import validate_checkpoint_revision
 from s10_locomotion.tasks.locomotion.config.s10.stage1.commands import (
     Stage1VelocityCommand,
     Stage1VelocityCommandCfg,
+    gait_reference,
     trot_reference,
 )
+from s10_locomotion.tasks.locomotion.config.s10.stage1.curriculum import KinematicVelocityCommand
 from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import (
     planar_velocity,
     roll_pitch,
@@ -67,7 +69,18 @@ class EvaluationVelocityCommand(Stage1VelocityCommand):
         if not hasattr(self, "evaluation_targets"):
             self.evaluation_targets = torch.tensor(self.cfg.evaluation_targets, device=self.device)
         t = self._env.common_step_counter * self._env.step_dt
-        if t < 2:
+        if getattr(self.cfg, "evaluation_transition", False):
+            if t < 2:
+                factor, age = 0.0, t
+            elif t < 8:
+                factor, age = min((t - 2) / 0.3, 1.0), t - 2
+            elif t < 12:
+                factor, age = max(1 - (t - 8) / 0.3, 0.0), t - 8
+            elif t < 18:
+                factor, age = -min((t - 12) / 0.3, 1.0), t - 12
+            else:
+                factor, age = -max(1 - (t - 18) / 0.3, 0.0), t - 18
+        elif t < 2:
             factor, age = 0.0, t
         elif t < 12:
             factor, age = min((t - 2) / 0.3, 1.0), t - 2
@@ -83,6 +96,30 @@ class EvaluationVelocityCommand(Stage1VelocityCommand):
 class EvaluationCommandCfg(Stage1VelocityCommandCfg):
     class_type: type = EvaluationVelocityCommand
     evaluation_targets: tuple = ()
+
+
+class KinematicEvaluationCommand(KinematicVelocityCommand):
+    """v15의 clock/관측/보상 계약을 유지하고 명령과 지형 배정만 고정합니다."""
+
+    _resample_command = EvaluationVelocityCommand._resample_command
+    _update_command = EvaluationVelocityCommand._update_command
+
+    def __init__(self, cfg, env):
+        super().__init__(cfg, env)
+        self.episode_duration.fill_(60)
+
+    def assign_tasks(self, ids):
+        # 저장된 sampler의 자동 배정으로 고정 benchmark의 지형 열을 덮어쓰지 않습니다.
+        pass
+
+
+def evaluation_clearance(env, term, normal, ground_reference=False):
+    """기존 평면 기준을 보존하고 새 평가는 학습과 같은 바퀴별 실제 지면 기준을 선택합니다."""
+    data = env.scene["robot"].data
+    if ground_reference:
+        return data.body_pos_w.torch[:, term.wheel_ids, 2] - wheel_ground(env, term.wheel_ids) - 0.081
+    position = data.body_link_pos_w.torch[:, term.wheel_ids]
+    return ((position - env.scene.env_origins[:, None]) * normal[:, None]).sum(-1) - 0.081
 
 
 def cases_for(walking, repeats=2, fast=False):
@@ -114,12 +151,12 @@ def cases_for(walking, repeats=2, fast=False):
     return [dict(angle=a, name=n, command=c, repeat=r) for a in (0, 3, 5, 8) for n, c in specs for r in range(repeats)]
 
 
-def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stage1_gate=False):
+def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stage1_gate=False, transition=False):
     cfg.seed = seed
     cfg.scene.num_envs = len(cases)
     cfg.episode_length_s = 60
     generator = cfg.scene.terrain.terrain_generator
-    if cfg.stage1_revision in (10, 101, 11, 12, 13, 14) and not stage1_gate:
+    if cfg.stage1_revision in (10, 101, 11, 12, 13, 14, 15) and not stage1_gate:
         from isaaclab.terrains import TerrainGenerator, TerrainGeneratorCfg
 
         from s10_locomotion.tasks.locomotion.config.s10.stage1.events import TerrainSafeRootReset
@@ -165,7 +202,7 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
             )
             for i, (terrain, angle, amplitude) in enumerate(variants)
         }
-        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
+        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15):
             from isaaclab.terrains import HfPyramidSlopedTerrainCfg
 
             generator.size = (40.0, 40.0)  # 학습과 같은 정사각형 경사 프로필을 사용합니다.
@@ -214,6 +251,10 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
         if name != "class_type":
             setattr(command, name, value)
     command.evaluation_targets = tuple(tuple(c["command"]) for c in cases)
+    if transition:
+        command.evaluation_transition = True
+    if cfg.stage1_revision == 15:
+        command.class_type = KinematicEvaluationCommand
     command.curriculum_enabled = False
     command.resampling_time_range = (1000.0, 1000.0)
     cfg.commands.base_velocity = command
@@ -237,7 +278,7 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
             actuator.pos_bias_range = (0, 0)
             actuator.min_delay = actuator.max_delay = 0
             actuator.t_n_vel_range = (0.35, 0.35)
-    elif cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
+    elif cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15):
         # 평가 시작 시에는 아직 체크포인트의 진행도가 복원되지 않았습니다.
         # randomized 평가는 명시적으로 최종 모터 랜덤화 범위를 사용합니다.
         params = cfg.events.randomize_actuator_gains.params
@@ -246,7 +287,7 @@ def configure_evaluation(cfg, cases, randomized=False, seed=42, fast=False, stag
                 params[key] = params[key.replace("initial_", "final_")]
 
 
-def summarize(cases, arrays, yaw_floor=0.10, support_metrics=False):
+def summarize(cases, arrays, yaw_floor=0.10, support_metrics=False, transition=False):
     """전체 예정 구간을 분모로 평가합니다. 첫 실패 이후 재시작 샘플은 성공으로 세지 않습니다."""
     result = []
     times = arrays["time"]
@@ -255,7 +296,10 @@ def summarize(cases, arrays, yaw_floor=0.10, support_metrics=False):
         valid = np.cumsum(failed) == 0
         row = dict(case)
         row["first_reset_s"] = float(times[np.where(failed)[0][0]]) if failed.any() else None
-        for phase, window in (("motion", (times >= 4) & (times < 12)), ("braking", times >= 13)):
+        for phase, window in (
+            ("motion", (times >= 4) & (times < (8 if transition else 12))),
+            ("braking", times >= (19 if transition else 13)),
+        ):
             mask = window & valid
             scores = {
                 "scheduled_samples": int(window.sum()),
@@ -347,7 +391,7 @@ def main(argv=None):
             for mode in ("Drive", "Walk")
             for role in ("Teacher", "Student")
         ]
-        + [f"Research-S10-Stage1V14-{mode}" for mode in ("Drive", "Walk")],
+        + [f"Research-S10-Stage1V{revision}-{mode}" for revision in (14, 15) for mode in ("Drive", "Walk")],
     )
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
@@ -356,12 +400,16 @@ def main(argv=None):
     parser.add_argument("--randomized", action="store_true")
     parser.add_argument("--fast", action="store_true")
     parser.add_argument("--stage1-gate", action="store_true", help="v8의 고정 명령·요철·양방향 경사 완료 평가")
+    parser.add_argument("--quality-benchmark", action="store_true", help="같은 축별 기준으로 v13/v14/v15 trace 비교")
+    parser.add_argument("--transition-benchmark", action="store_true", help="22초 출발·정지·반대 방향 재출발 평가")
     add_launcher_args(parser)
     args = parser.parse_args(argv)
     if args.repeats is None:
         args.repeats = 3 if args.stage1_gate else 2
     if args.repeats < 1 or args.output.exists():
         parser.error("repeats는 양수여야 하며 output은 새 경로여야 합니다.")
+    if args.transition_benchmark and args.stage1_gate:
+        parser.error("전환 진단과 정상 상태 완료 gate는 별도로 실행하세요.")
     if active_training():
         parser.error("학습이 실행 중이므로 평가를 시작하지 않습니다.")
     args.visualizer, args.video, args.video_length, args.real_time = ["none"], False, None, False
@@ -370,12 +418,17 @@ def main(argv=None):
     if args.stage1_gate:
         from s10_locomotion.stage1_gate import gate_cases
 
-        if cfg.stage1_revision not in (8, 9, 10, 101, 11, 12, 13, 14) or args.fast or args.repeats < 3:
-            parser.error("--stage1-gate는 v8~v14, repeats>=3, --fast 없는 고정 평가입니다.")
-        cases = gate_cases(cfg.commands.base_velocity.walking, args.repeats)
+        if cfg.stage1_revision not in (8, 9, 10, 101, 11, 12, 13, 14, 15) or args.fast or args.repeats < 3:
+            parser.error("--stage1-gate는 v8~v15, repeats>=3, --fast 없는 고정 평가입니다.")
+        if cfg.stage1_revision == 15:
+            from s10_locomotion.stage1_gate import quality_gate_cases
+
+            cases = quality_gate_cases(cfg.commands.base_velocity.walking, args.repeats)
+        else:
+            cases = gate_cases(cfg.commands.base_velocity.walking, args.repeats)
     else:
         cases = cases_for(cfg.commands.base_velocity.walking, args.repeats, args.fast)
-    configure_evaluation(cfg, cases, args.randomized, args.seed, args.fast, args.stage1_gate)
+    configure_evaluation(cfg, cases, args.randomized, args.seed, args.fast, args.stage1_gate, args.transition_benchmark)
     agent = handle_deprecated_rsl_rl_cfg(agent, check_rsl_rl_version())
     agent.algorithm.symmetry_cfg = None
     output = args.output.resolve()
@@ -392,18 +445,23 @@ def main(argv=None):
         status="started",
         dt=0.02,
         created_at=datetime.now(UTC).isoformat(),
+        evaluation_duration_s=22 if args.transition_benchmark else 16,
         conditions="uniform slopes; world-level initial body; 2s settle + 10s command + 4s stop; no noise/push",
         source_sha256={
             str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path(__file__).parent.rglob("*.py"))
         },
     )
+    if args.transition_benchmark:
+        metadata["conditions"] = (
+            "2s departure; 8s stop; 12s reversed-command restart; 18s stop; 22s total; no noise/push"
+        )
     if args.stage1_gate:
         metadata["conditions"] = (
             "v8 gate: flat/5-30mm rough/slopes +/-3,8,15deg; full command matrix; "
             "2s settle + 10s command + 4s stop; no observation noise/push; "
             + ("randomized dynamics" if args.randomized else "nominal dynamics")
         )
-        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
+        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15):
             metadata["conditions"] = metadata["conditions"].replace(
                 "v8 gate:", f"v{cfg.stage1_revision} gate: pyramid slope starts;"
             )
@@ -441,11 +499,28 @@ def main(argv=None):
                     rows.setdefault(name, []).append(value.detach().cpu().numpy().copy())
 
                 with torch.inference_mode():
-                    for step in range(round(16 / base.step_dt)):
+                    duration = 22 if args.transition_benchmark else 16
+                    for step in range(round(duration / base.step_dt)):
                         cmd = term.command.clone()
-                        expected, target_height = trot_reference(
-                            term.phase, term.gait_amplitude, term.cfg.duty_factor, term.cfg.foot_clearance
-                        )
+                        if cfg.stage1_revision == 15:
+                            expected, target_height = gait_reference(term)
+                        else:
+                            expected, target_height = trot_reference(
+                                term.phase, term.gait_amplitude, term.cfg.duty_factor, term.cfg.foot_clearance
+                            )
+                        if cfg.stage1_revision == 15 or args.quality_benchmark or args.transition_benchmark:
+                            increment = getattr(
+                                term, "phase_increment", base.step_dt * term.cfg.gait_frequency * term.gait_amplitude
+                            )
+                            record("gait_phase_advance", increment)
+                            record(
+                                "gait_frequency_hz",
+                                getattr(term, "gait_frequency", torch.full_like(term.phase, term.cfg.gait_frequency)),
+                            )
+                            record(
+                                "gait_duty",
+                                getattr(term, "gait_duty", torch.full_like(term.phase, term.cfg.duty_factor)),
+                            )
                         action = policy(obs)
                         if hasattr(policy, "estimate_velocity"):
                             record("velocity_estimate_b", policy.estimate_velocity(obs))
@@ -461,7 +536,7 @@ def main(argv=None):
                             quat.reshape(-1, 4), quat.new_tensor([0, -1, 0]).expand(count * 4, 3)
                         ).reshape(count, 4, 3)
                         wheel_normal = normal[:, None].expand(-1, 4, -1).clone()
-                        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14) and args.stage1_gate:
+                        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15) and args.stage1_gate:
                             from s10_locomotion.tasks.locomotion.config.s10.stage1.events import pyramid_height_offset
 
                             configs = list(base.scene.terrain.cfg.terrain_generator.sub_terrains.values())
@@ -491,6 +566,12 @@ def main(argv=None):
                         linear = d.body_link_lin_vel_w.torch[:, term.wheel_ids]
                         point = linear + torch.linalg.cross(angular, radius)
                         slip = point - wheel_normal * (point * wheel_normal).sum(-1, keepdim=True)
+                        if cfg.stage1_revision == 15 or args.quality_benchmark or args.transition_benchmark:
+                            direction = torch.linalg.cross(axis, wheel_normal)
+                            direction /= direction.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+                            lateral = torch.linalg.cross(wheel_normal, direction)
+                            record("contact_slip_roll", (slip * direction).sum(-1))
+                            record("contact_slip_lateral", (slip * lateral).sum(-1))
                         relative = pos - d.root_link_pos_w.torch[:, None]
                         root_quat = d.root_link_quat_w.torch[:, None].expand(-1, 4, -1)
                         local = quat_apply_inverse(root_quat.reshape(-1, 4), relative.reshape(-1, 3)).reshape(
@@ -518,22 +599,28 @@ def main(argv=None):
                             "contact": forces.norm(dim=-1).amax(dim=1) > 3,
                             "expected_contact": expected,
                             "swing_target": target_height,
-                            "clearance": ((pos - base.scene.env_origins[:, None]) * normal[:, None]).sum(-1) - 0.081,
+                            "clearance": evaluation_clearance(
+                                base,
+                                term,
+                                normal,
+                                cfg.stage1_revision == 15 or args.quality_benchmark or args.transition_benchmark,
+                            ),
                             "width": torch.stack(
                                 (local[:, 0, 1] - local[:, 1, 1], local[:, 2, 1] - local[:, 3, 1]), -1
                             ),
                             "angles": roll_pitch(d) * 180 / math.pi,
                         }.items():
                             record(name, value)
-                        if cfg.stage1_revision in (10, 101, 11, 12, 13, 14):
+                        if cfg.stage1_revision in (10, 101, 11, 12, 13, 14, 15):
                             from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import (
                                 nominal_wheel_xy_tensor,
                             )
+
                             nominal = nominal_wheel_xy_tensor(term, local)
                             record("geometry_xy_error", (local[..., :2] - nominal).abs())
                             record("stance_length", local[:, :2, 0].mean(1) - local[:, 2:, 0].mean(1))
                             record("absolute_wheel_axis_speed", (angular * axis).sum(-1))
-                        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
+                        if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15):
                             ground = wheel_ground(base, term.wheel_ids)
                             record("ground_span", ground.amax(1) - ground.amin(1))
                         if getattr(term.cfg, "support_profile", None):
@@ -543,6 +630,13 @@ def main(argv=None):
                             record("adaptive_support", support["supported"])
                             record("support_quality", support["quality"])
                             record("support_ratios", support["ratios"])
+                            if cfg.stage1_revision == 15 or args.quality_benchmark or args.transition_benchmark:
+                                from s10_locomotion.tasks.locomotion.config.s10.stage1.signals import (
+                                    stop_recovery_state,
+                                )
+
+                                for name, value in stop_recovery_state(base, support, ground).items():
+                                    record(name, value)
                         if (step + 1) % 100 == 0:
                             print(f"Evaluation {step + 1}/800, elapsed={time.monotonic() - started:.1f}s", flush=True)
                 arrays = {k: np.stack(v) for k, v in rows.items()}
@@ -555,14 +649,37 @@ def main(argv=None):
                 summary = summarize(
                     cases,
                     arrays,
-                    yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14) else 0.10,
-                    support_metrics=cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14),
+                    yaw_floor=0.05 if cfg.stage1_revision in (8, 9, 10, 101, 11, 12, 13, 14, 15) else 0.10,
+                    support_metrics=cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15),
+                    transition=args.transition_benchmark,
                 )
+                if cfg.stage1_revision == 15 or args.quality_benchmark or args.transition_benchmark:
+                    import copy
+
+                    from s10_locomotion.quality_metrics import enrich_quality_summary
+                    from s10_locomotion.tasks.locomotion.config.s10.stage1.env_cfg_v15 import (
+                        KinematicVelocityCommandCfg,
+                    )
+
+                    quality = enrich_quality_summary(
+                        copy.deepcopy(summary),
+                        cases,
+                        arrays,
+                        KinematicVelocityCommandCfg().tracking_profile,
+                        args.transition_benchmark,
+                    )
+                    (output / "quality_summary.json").write_text(json.dumps(quality, indent=2, allow_nan=False))
+                    if cfg.stage1_revision == 15:
+                        summary = quality
                 (output / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False))
                 if args.stage1_gate:
                     from s10_locomotion.stage1_gate import assess_gate
 
-                    if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
+                    if cfg.stage1_revision == 15:
+                        from s10_locomotion.stage1_gate import assess_quality_gate
+
+                        assess_gate = assess_quality_gate
+                    elif cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14):
                         from s10_locomotion.stage1_gate import assess_capability_gate
 
                         assess_gate = assess_capability_gate
@@ -574,7 +691,7 @@ def main(argv=None):
                         args.randomized,
                         **(
                             {"revision": cfg.stage1_revision}
-                            if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14)
+                            if cfg.stage1_revision in (9, 10, 101, 11, 12, 13, 14, 15)
                             else {}
                         ),
                     )

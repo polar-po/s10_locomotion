@@ -18,6 +18,7 @@ from isaaclab.managers import ObservationTermCfg, RewardManager
 from isaaclab_tasks.utils import resolve_task_config
 
 from s10_locomotion.control_telemetry import summarize_velocity_estimator
+from s10_locomotion.playback import SensorKeyboardVelocityCommand, configure_keyboard
 from s10_locomotion.tasks.locomotion.config.s10.stage1.commands import (
     gait_period_steps,
     gait_reference,
@@ -58,6 +59,47 @@ def fixture(walking=False, count=8):
     term.command.zero_()
     term.segment_age.fill_(2)
     return env, term
+
+
+@pytest.mark.parametrize("walking", (False, True))
+def test_keyboard_preserves_frequency_observation_clock_and_reset(walking):
+    env, _ = fixture(walking)
+    configure_keyboard(env.cfg)
+    command_cfg = env.cfg.commands.base_velocity
+    assert command_cfg.class_type is SensorKeyboardVelocityCommand
+    command_cfg.keyboard_raw = True
+    command_cfg.keyboard_untrained = True
+    keys = set()
+    env.sim.visualizers = [
+        SimpleNamespace(cfg=SimpleNamespace(visualizer_type="newton_gl"), is_key_down=keys.__contains__)
+    ]
+    term = command_cfg.class_type(command_cfg, env)
+    env.command_manager = SimpleNamespace(get_term=lambda _: term, get_command=lambda _: term.command)
+    before = env.scene.terrain.terrain_types.clone()
+    term.assign_tasks(torch.arange(env.num_envs))
+    torch.testing.assert_close(env.scene.terrain.terrain_types, before)
+    term.reset()
+    assert term.gait_frequency.eq(2).all()
+    if walking:
+        for group in (env.cfg.observations.policy, env.cfg.observations.critic):
+            obs = group.gait_frequency
+            torch.testing.assert_close(obs.func(env, **obs.params), term.gait_frequency[:, None])
+    keys.update({"shift", "i"})
+    for _ in range(150):
+        term._update_command()
+    assert term.command[:, 0].eq(command_cfg.ranges.lin_vel_x[1]).all()
+    expected_frequency = 2.5 if walking else 2.0
+    torch.testing.assert_close(term.gait_frequency, torch.full_like(term.phase, expected_frequency))
+    keys.clear()
+    for _ in range(100):
+        term._update_command()
+    assert not term.command.any()
+    assert not term.gait_amplitude.any()
+    if walking:
+        assert gait_reference(term)[0].all()  # 착지 후 이중 지지 상태로 정지해야 합니다.
+        assert term.posture_blend.eq(1).all()
+    term.reset(torch.tensor([1, 3]))
+    assert term.gait_frequency[[1, 3]].eq(2).all()
 
 
 def runner_fixture(walking):

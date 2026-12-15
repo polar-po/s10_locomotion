@@ -552,3 +552,219 @@ class FrontierTerrainTaskSampler(IndependentTerrainTaskSampler):
                 result[mask] *= 1 - fraction
                 result[frontier] += fraction * mass / frontier.sum().clamp_min(1)
         return result
+
+
+class PreviewTerrainTaskSampler(IndependentTerrainTaskSampler):
+    """숙달 판정은 유지하고 별도 난도 문맥으로 LP·복습·한 단계 탐색을 관리합니다.
+
+    동일 task bin이라도 속도 단계가 다르면 실제 명령 범위가 달라집니다.
+    그래서 LP 통계를 [speed stage, terrain stage, task]로 분리합니다.
+    """
+
+    CONTEXT_FIELDS = (
+        "context_count",
+        "context_score",
+        "context_progress",
+        "context_survival",
+        "mastered_speed",
+        "mastered_terrain",
+        "unlocked_speed",
+        "unlocked_terrain",
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        cfg = self.capability_cfg
+        weights = cfg["allocation"]
+        if len(weights) != 5 or any(w < 0 for w in weights) or abs(sum(weights) - 1) > 1e-6:
+            raise ValueError("복습/현재/상한/다음/탐색 배분은 비음수이며 합이 1이어야 합니다.")
+        if (
+            not 0 <= cfg["preview_speed_fraction"] <= 1
+            or not 0 <= cfg["failed_preview_fraction"] <= 1
+            or cfg["preview_minimum_episodes"] < 1
+            or cfg["preview_failure_episodes"] < 1
+            or not 0 <= cfg["preview_survival"] <= 1
+        ):
+            raise ValueError("사전 탐색 비율/표본 수/생존 조건이 잘못되었습니다.")
+        shape = (cfg["stages"] + 1, len(cfg["terrain_levels"]), len(self.tasks))
+        for name in self.CONTEXT_FIELDS[:4]:
+            setattr(self, name, torch.zeros(shape, device=self.device))
+        self.mastered_speed = torch.full_like(self.speed_stage, -1)
+        self.mastered_terrain = torch.full_like(self.terrain_stages, -1)
+        self.unlocked_speed = self.speed_stage.clone()
+        self.unlocked_terrain = self.terrain_stages.clone()
+
+    def probabilities(self):
+        speed = self.speed_stage[self.group_ids]
+        terrain = self.terrain_stage_for(torch.arange(len(self.tasks), device=self.device))
+        ids = torch.arange(len(self.tasks), device=self.device)
+        self.progress.copy_(self.context_progress[speed, terrain, ids])
+        self.score.copy_(self.context_score[speed, terrain, ids])
+        self.count.copy_(self.context_count[speed, terrain, ids])
+        self.survival.copy_(self.context_survival[speed, terrain, ids])
+        return super().probabilities()
+
+    def sample_context(self, count):
+        probability = self.probabilities()
+        tasks = torch.multinomial(probability, count, replacement=True)
+        groups, terrains = self.group_ids[tasks], self.table_terrain[tasks]
+        stages = torch.stack((self.speed_stage[groups], self.terrain_stage_for(tasks)), 1)
+        roles = torch.multinomial(probability.new_tensor(self.capability_cfg["allocation"]), count, replacement=True)
+        cfg = self.capability_cfg
+        for group in range(len(self.groups)):
+            for terrain in range(4):
+                selected = (groups == group) & (terrains == terrain)
+                if not selected.any():
+                    continue
+                s, t = int(self.speed_stage[group]), int(self.terrain_stages[group, terrain])
+                context = (self.group_ids == group) & (self.table_terrain == terrain)
+                counts = self.context_count[s, t, context]
+                total = counts.sum()
+                survival = (counts * self.context_survival[s, t, context]).sum() / total.clamp_min(1)
+                probe_safe = (total >= cfg["preview_minimum_episodes"]) & (survival >= cfg["preview_survival"])
+                for role in range(5):
+                    rows = torch.where(selected & (roles == role))[0]
+                    if not len(rows):
+                        continue
+                    ss = torch.full((len(rows),), s, device=self.device, dtype=torch.long)
+                    tt = torch.full_like(ss, t)
+                    if role == 0:
+                        if s > 0 and self.groups[group] != "stop":
+                            ss -= 1
+                        elif terrain and t > 0:
+                            tt -= 1
+                    elif role == 3:
+                        if not probe_safe:
+                            roles[rows] = 1
+                        else:
+                            speed_possible = self.groups[group] != "stop" and s < cfg["stages"]
+                            terrain_possible = terrain > 0 and t < len(cfg["terrain_levels"]) - 1
+                            if speed_possible or terrain_possible:
+                                advance_speed = (
+                                    torch.rand(len(rows), device=self.device) < cfg["preview_speed_fraction"]
+                                )
+                                if not terrain_possible:
+                                    advance_speed.fill_(True)
+                                if not speed_possible:
+                                    advance_speed.fill_(False)
+                                ss += advance_speed
+                                tt += ~advance_speed
+                                for pair in torch.stack((ss, tt), 1).unique(dim=0):
+                                    probe_s, probe_t = pair.tolist()
+                                    probe_count = self.context_count[probe_s, probe_t, context]
+                                    seen = probe_count.sum()
+                                    alive = (probe_count * self.context_survival[probe_s, probe_t, context]).sum()
+                                    if (
+                                        seen >= cfg["preview_failure_episodes"]
+                                        and alive / seen < cfg["retreat_survival"]
+                                    ):
+                                        bad = (ss == probe_s) & (tt == probe_t)
+                                        bad &= (
+                                            torch.rand(len(rows), device=self.device) >= cfg["failed_preview_fraction"]
+                                        )
+                                        roles[rows[bad]], ss[bad], tt[bad] = 1, s, t
+                                self.unlocked_speed[group] = max(int(self.unlocked_speed[group]), int(ss.max()))
+                                self.unlocked_terrain[group, terrain] = max(
+                                    int(self.unlocked_terrain[group, terrain]), int(tt.max())
+                                )
+                            else:
+                                roles[rows] = 1
+                    stages[rows] = torch.stack((ss, tt), 1)
+                    for terrain_stage in tt.unique().tolist():
+                        chosen = rows[tt == terrain_stage]
+                        mask = context & (self.table_level <= cfg["terrain_levels"][terrain_stage])
+                        if role == 2 or (role == 3 and bool((roles[chosen] == 3).any())):
+                            mask &= self.frontier
+                            if terrain_stage > t:
+                                mask &= self.table_level == cfg["terrain_levels"][terrain_stage]
+                        candidate = torch.where(mask)[0]
+                        # 5% 전체 탐색은 문맥의 허용 범위 안에서 균일합니다.
+                        weights = (
+                            torch.ones_like(candidate, dtype=self.score.dtype)
+                            if role == 4
+                            else (
+                                self.log_prior[candidate]
+                                + self.context_progress[stages[chosen, 0, None], terrain_stage, candidate[None]]
+                                / self.temperature
+                            ).softmax(-1)
+                        )
+                        if weights.ndim == 1:
+                            tasks[chosen] = candidate[torch.multinomial(weights, len(chosen), replacement=True)]
+                        else:
+                            tasks[chosen] = candidate[torch.multinomial(weights, 1).squeeze(1)]
+        return tasks, stages, roles
+
+    def update_context(self, tasks, stages, scores, survived):
+        if not len(tasks):
+            return
+        # 종료 묶음의 동일 문맥을 먼저 평균하여 reset batch 크기에 따른 EMA 편향을 막습니다.
+        keys = torch.stack((stages[:, 0], stages[:, 1], tasks), 1)
+        for key in keys.unique(dim=0):
+            selected = (keys == key).all(1)
+            s, t, task = key.tolist()
+            count = self.context_count[s, t, task]
+            score = scores[selected].mean()
+            survival = survived[selected].float().mean()
+            old = self.context_score[s, t, task]
+            updated = torch.lerp(old, score, self.ema) if count > 0 else score
+            if count > 0:
+                self.context_progress[s, t, task] = torch.lerp(
+                    self.context_progress[s, t, task], updated - old, self.ema
+                )
+            self.context_score[s, t, task] = updated
+            self.context_survival[s, t, task] = (
+                torch.lerp(self.context_survival[s, t, task], survival, self.ema) if count > 0 else survival
+            )
+            self.context_count[s, t, task] += selected.sum()
+
+    def update_mastery(self, *args):
+        previous_speed, previous_terrain = self.speed_stage.clone(), self.terrain_stages.clone()
+        super().update_mastery(*args)
+        promoted = self.speed_stage > previous_speed
+        self.mastered_speed[promoted] = torch.maximum(self.mastered_speed[promoted], previous_speed[promoted])
+        final_ready = (self.speed_stage == self.capability_cfg["stages"]) & (
+            self.mastery_good_windows[:, 0] >= self.capability_cfg["promotion_windows"]
+        )
+        self.mastered_speed[final_ready] = self.speed_stage[final_ready]
+        promoted = self.terrain_stages > previous_terrain
+        self.mastered_terrain[promoted] = torch.maximum(self.mastered_terrain[promoted], previous_terrain[promoted])
+        final_ready = (self.terrain_stages == len(self.capability_cfg["terrain_levels"]) - 1) & (
+            self.mastery_good_windows >= self.capability_cfg["promotion_windows"]
+        )
+        self.mastered_terrain[final_ready] = self.terrain_stages[final_ready]
+        self.unlocked_speed = torch.maximum(self.unlocked_speed, self.speed_stage)
+        self.unlocked_terrain = torch.maximum(self.unlocked_terrain, self.terrain_stages)
+
+    def state_dict(self):
+        return super().state_dict() | {name: getattr(self, name).detach().cpu().clone() for name in self.CONTEXT_FIELDS}
+
+    def validate_state_dict(self, state):
+        super().validate_state_dict(state)
+        for name in self.CONTEXT_FIELDS:
+            value, actual = state.get(name), getattr(self, name)
+            low = -1 if name.startswith("mastered") else 0
+            high = (
+                self.capability_cfg["stages"]
+                if name.endswith("speed")
+                else len(self.capability_cfg["terrain_levels"]) - 1
+                if name.endswith("terrain")
+                else math.inf
+                if name == "context_count"
+                else 1
+            )
+            if name == "context_progress":
+                low = -1
+            if (
+                not isinstance(value, torch.Tensor)
+                or value.shape != actual.shape
+                or value.dtype != actual.dtype
+                or not torch.isfinite(value).all()
+                or (value < low).any()
+                or (value > high).any()
+            ):
+                raise ValueError(f"잘못된 난도 문맥 상태: {name}")
+
+    def load_state_dict(self, state):
+        super().load_state_dict(state)
+        for name in self.CONTEXT_FIELDS:
+            getattr(self, name).copy_(state[name].to(self.device))

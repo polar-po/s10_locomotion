@@ -17,6 +17,11 @@ def gait_frequency_observation(env, command_name="base_velocity"):
     return env.command_manager.get_term(command_name).gait_frequency[:, None]
 
 
+def gait_duty_observation(env, command_name="base_velocity"):
+    """필터·안전 갱신을 거쳐 현재 실제로 사용하는 duty. 지형 정답을 포함하지 않습니다."""
+    return env.command_manager.get_term(command_name).gait_duty[:, None]
+
+
 def wheel_contacts(env):
     term = env.command_manager.get_term("base_velocity")
     forces = env.scene["contact_forces"].data.net_forces_w_history.torch[:, :, term.contact_ids]

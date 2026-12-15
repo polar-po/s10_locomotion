@@ -47,6 +47,8 @@ def trot_reference(phase, amplitude, duty=0.60, clearance=0.05, smooth=False):
 
 
 def gait_reference(term):
+    if hasattr(term, "dynamic_gait_reference"):
+        return term.dynamic_gait_reference()
     return trot_reference(
         term.phase,
         term.gait_amplitude,
@@ -65,7 +67,7 @@ def gait_period_steps(term):
 
 
 def gait_stance_time(term):
-    return term.cfg.duty_factor / getattr(term, "gait_frequency", term.cfg.gait_frequency)
+    return getattr(term, "gait_duty", term.cfg.duty_factor) / getattr(term, "gait_frequency", term.cfg.gait_frequency)
 
 
 class Stage1VelocityCommand(UniformVelocityCommand):
@@ -333,9 +335,12 @@ class Stage1VelocityCommand(UniformVelocityCommand):
         self.metrics["invalid_height_rays"] += invalid * valid_step
         gait_good = torch.ones_like(good)
         if self.cfg.walking:
-            desired, swing_height = trot_reference(
-                self.phase, self.gait_amplitude, self.cfg.duty_factor, self.cfg.foot_clearance
-            )
+            if hasattr(self, "dynamic_gait_reference"):
+                desired, swing_height = self.dynamic_gait_reference()
+            else:
+                desired, swing_height = trot_reference(
+                    self.phase, self.gait_amplitude, self.cfg.duty_factor, self.cfg.foot_clearance
+                )
             clearance = data.body_pos_w.torch[:, self.wheel_ids, 2] - ground - 0.081
             _, quality, _, _ = gait_scores(contact, desired, clearance, swing_height)
             rolling = contact_wheel_speed(data, self.wheel_joint_ids, contact)
