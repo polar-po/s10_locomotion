@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from s10_locomotion.physics_diagnostics import VARIANTS
+from s10_locomotion.physics_diagnostics import VARIANTS, FIXED_PD_VARIANTS
 
 
 def main():
@@ -14,10 +14,11 @@ def main():
                         default="Research-S10-Stage1V15-Drive")
     parser.add_argument("--checkpoint", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS), default=list(VARIANTS))
+    parser.add_argument("--variants", nargs="+", choices=tuple(VARIANTS | FIXED_PD_VARIANTS), default=list(VARIANTS))
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--randomized", action="store_true")
+    parser.add_argument("--all-joint-trace", action="store_true", help="Use full joint trace also for original A-E variants")
     parser.add_argument("--no-physics-trace", action="store_true", help="Separate timing pass without GPU synchronization for trace")
     args = parser.parse_args()
     if args.repeats < 1 or len(set(args.variants)) != len(args.variants):
@@ -30,7 +31,9 @@ def main():
     evaluator = Path(__file__).with_name("evaluate.py")
     manifest = []
     for name in args.variants:
-        dt, damping = VARIANTS[name]
+        fixed = name in FIXED_PD_VARIANTS
+        dt, damping = (VARIANTS | FIXED_PD_VARIANTS)[name]
+        pd_dt = 0.005 if fixed else dt
         dest = root / name
         command = [sys.executable, str(evaluator), "--task", args.task, "--checkpoint", str(checkpoint),
                    "--output", str(dest), "--seed", str(args.seed), "--repeats", str(args.repeats),
@@ -38,9 +41,11 @@ def main():
                    "--control-sweep", "--transition-benchmark"]
         if args.randomized:
             command.append("--randomized")
+        if fixed:
+            command.extend(["--pd-dt", str(pd_dt)])
         if not args.no_physics_trace:
-            command.append("--physics-trace")
-        row = dict(variant=name, dt=dt, damping=damping, command=command, status="running")
+            command.append("--joint-physics-trace" if fixed or args.all_joint_trace else "--physics-trace")
+        row = dict(variant=name, dt=dt, pd_dt=pd_dt, damping=damping, command=command, status="running")
         manifest.append(row)
         (root / "matrix.json").write_text(json.dumps(manifest, indent=2))
         with (root / (name + ".log")).open("x") as log:

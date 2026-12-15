@@ -86,3 +86,25 @@ def test_fixed_evaluation_has_one_incline_config_per_column():
     assert generator.num_cols == len(configs) == len(cases) == 48
     assert [c.angle_degrees for c in configs] == [case["angle"] for case in cases]
     assert sum(c.proportion for c in configs) == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("dt,hold", [(0.005,1),(0.0025,2),(0.001,5)])
+def test_fixed_pd_preserves_delay_ticks_and_policy(dt, hold):
+    act = NS(min_delay=1,max_delay=3,damping=0.8)
+    event = NS(params={"initial_delay":{"wheel":1},"final_delay":{"wheel":3}})
+    cfg = NS(sim=NS(dt=0.005,render_interval=4),decimation=4,
+             scene=NS(robot=NS(actuators={"wheel":act})),events=NS(randomize_actuator_gains=event))
+    assert configure_control_variant(cfg, dt, 0.8, 0.005) == hold
+    assert cfg.sim.dt * cfg.decimation == pytest.approx(0.02)
+    assert cfg.decimation // hold == 4
+    assert act.min_delay == 1 and act.max_delay == 3
+    assert event.params["final_delay"]["wheel"] == 3
+
+
+def test_common_frequency_band_uses_physical_frequency_not_nyquist_fraction():
+    from s10_locomotion.sampled_pd import band_rms
+    for dt in (0.005, 0.0025, 0.001):
+        time = np.arange(round(0.5 / dt)) * dt
+        x = np.cos(2 * np.pi * 90 * time)
+        assert band_rms(x, dt) == pytest.approx(2 ** -0.5)
+        assert band_rms(np.cos(2 * np.pi * 10 * time), dt) < 1e-12

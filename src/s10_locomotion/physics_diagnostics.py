@@ -12,11 +12,16 @@ VARIANTS = {
     "D": (0.0025, 0.4),
     "E": (0.001, 0.8),
 }
+FIXED_PD_VARIANTS = {
+    "A_FIXED": (0.005, 0.8),
+    "C_FIXED": (0.0025, 0.8),
+    "E_FIXED": (0.001, 0.8),
+}
 FIELDS = ("target_raw_radps", "target_delayed_radps", "velocity_before_radps",
           "requested_Nm", "applied_Nm", "random_damping")
 
 
-def configure_control_variant(cfg, physics_dt=None, wheel_damping=None):
+def configure_control_variant(cfg, physics_dt=None, wheel_damping=None, pd_dt=None):
     old_dt = float(cfg.sim.dt)
     policy_dt = old_dt * int(cfg.decimation)
     dt = old_dt if physics_dt is None else float(physics_dt)
@@ -29,9 +34,17 @@ def configure_control_variant(cfg, physics_dt=None, wheel_damping=None):
         if not math.isfinite(wheel_damping) or wheel_damping < 0:
             raise ValueError("wheel damping must be finite and nonnegative")
         cfg.scene.robot.actuators["wheel"].damping = float(wheel_damping)
-    ratio = old_dt / dt
-    # Delay buffers advance per actuator compute. Preserve physical maximum lag,
-    # quantized to the nearest new substep (nominal evaluation has zero delay).
+    control_dt = dt if pd_dt is None else float(pd_dt)
+    if not math.isfinite(control_dt) or control_dt <= 0:
+        raise ValueError("PD dt must be finite and positive")
+    hold_steps = round(control_dt / dt)
+    if hold_steps < 1 or not math.isclose(hold_steps * dt, control_dt, rel_tol=0, abs_tol=1e-9):
+        raise ValueError("PD dt must be an integer multiple of physics dt")
+    if decimation % hold_steps:
+        raise ValueError("PD dt must divide policy dt")
+    ratio = old_dt / control_dt
+    # Delay buffers advance only on PD updates, not on held physics substeps.
+    # Preserve physical lag in seconds, quantized to the controller tick.
     if not math.isclose(ratio, 1.0):
         for actuator in cfg.scene.robot.actuators.values():
             actuator.min_delay = round(actuator.min_delay * ratio)
@@ -45,6 +58,7 @@ def configure_control_variant(cfg, physics_dt=None, wheel_damping=None):
     # Keep sensor update periods in seconds; leave renderer decimation synchronized.
     if hasattr(cfg.sim, "render_interval"):
         cfg.sim.render_interval = decimation
+    return hold_steps
 
 
 def sweep_cases(walking, repeats):

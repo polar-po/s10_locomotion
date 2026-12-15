@@ -419,6 +419,8 @@ def main(argv=None):
     parser.add_argument("--transition-benchmark", action="store_true", help="22초 출발·정지·반대 방향 재출발 평가")
     parser.add_argument("--physics-dt", type=float, help="진단 전용 물리 스텝; policy dt 20ms 유지")
     parser.add_argument("--wheel-damping", type=float, help="진단 전용 nominal wheel D")
+    parser.add_argument("--pd-dt", type=float, help="진단 전용 PD 주기; 토크 영차 유지")
+    parser.add_argument("--joint-physics-trace", action="store_true", help="16개 관절 전체 물리 스텝 계측")
     parser.add_argument("--physics-trace", action="store_true", help="모든 wheel PD compute의 동일 시점 계측")
     parser.add_argument("--control-sweep", action="store_true", help="정지/직진/회전 및 고속 진단 명령")
     add_launcher_args(parser)
@@ -447,7 +449,10 @@ def main(argv=None):
             cases = gate_cases(cfg.commands.base_velocity.walking, args.repeats)
     else:
         cases = cases_for(cfg.commands.base_velocity.walking, args.repeats, args.fast)
-    diagnostic = args.physics_dt is not None or args.wheel_damping is not None or args.physics_trace or args.control_sweep
+    sampled_pd = args.pd_dt is not None or args.joint_physics_trace
+    if sampled_pd and args.physics_trace:
+        parser.error("전체 관절 계측과 기존 wheel-only 계측은 별도로 실행하세요.")
+    diagnostic = args.physics_dt is not None or args.wheel_damping is not None or args.physics_trace or args.control_sweep or sampled_pd
     if diagnostic and (cfg.stage1_revision != 15 or args.stage1_gate or args.fast):
         parser.error("제어 진단은 v15의 일반 평가만 지원합니다. 완료 gate와 분리하세요.")
     if args.control_sweep:
@@ -455,10 +460,11 @@ def main(argv=None):
 
         cases = sweep_cases(cfg.commands.base_velocity.walking, args.repeats)
     configure_evaluation(cfg, cases, args.randomized, args.seed, args.fast, args.stage1_gate, args.transition_benchmark)
+    hold_steps = 1
     if diagnostic:
         from s10_locomotion.physics_diagnostics import configure_control_variant
 
-        configure_control_variant(cfg, args.physics_dt, args.wheel_damping)
+        hold_steps = configure_control_variant(cfg, args.physics_dt, args.wheel_damping, args.pd_dt)
     agent = handle_deprecated_rsl_rl_cfg(agent, check_rsl_rl_version())
     agent.algorithm.symmetry_cfg = None
     output = args.output.resolve()
@@ -475,6 +481,9 @@ def main(argv=None):
         status="started",
         dt=0.02,
         physics_dt=float(cfg.sim.dt),
+        pd_dt=float(cfg.sim.dt) * hold_steps,
+        pd_hold_steps=hold_steps,
+        joint_physics_trace=args.joint_physics_trace,
         decimation=int(cfg.decimation),
         wheel_damping=float(cfg.scene.robot.actuators["wheel"].damping),
         physics_trace=args.physics_trace,
@@ -508,6 +517,7 @@ def main(argv=None):
     try:
         with launch_simulation(cfg, args):
             env = gym.make(args.task, cfg=cfg)
+            sampled = None
             try:
                 wrapped = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
                 base = env.unwrapped
@@ -534,6 +544,13 @@ def main(argv=None):
 
                     wheel_trace = WheelPhysicsTrace(base, cases, output, float(cfg.sim.dt))
                     wheel_trace.attach()
+                if sampled_pd:
+                    from s10_locomotion.sampled_pd import SampledPDEvaluation
+
+                    sampled = SampledPDEvaluation(
+                        base, cases, output, cfg.sim.dt, hold_steps,
+                        22 if args.transition_benchmark else 16, args.joint_physics_trace,
+                    )
 
                 def record(name, value):
                     rows.setdefault(name, []).append(value.detach().cpu().numpy().copy())
@@ -567,7 +584,11 @@ def main(argv=None):
                             record("velocity_true_b_before_action", obs["velocity_target"])
                         if wheel_trace is not None:
                             wheel_trace.begin_policy_step(step)
+                        if sampled is not None:
+                            sampled.begin_policy_step(step)
                         obs, _, dones, _ = wrapped.step(action)
+                        if sampled is not None:
+                            sampled.end_policy_step(dones)
                         if wheel_trace is not None:
                             wheel_trace.end_policy_step(dones)
                         policy.reset(dones)
@@ -685,6 +706,8 @@ def main(argv=None):
                             print(f"Evaluation {step + 1}/800, elapsed={time.monotonic() - started:.1f}s", flush=True)
                 if wheel_trace is not None:
                     wheel_trace.save()
+                if sampled is not None:
+                    sampled.save()
                 arrays = {k: np.stack(v) for k, v in rows.items()}
                 arrays["time"] = (np.arange(len(arrays["done"])) + 1) * base.step_dt
                 if "velocity_estimate_b" in arrays:
@@ -752,6 +775,8 @@ def main(argv=None):
                     total_resets=int(arrays["done"].sum()),
                 )
             finally:
+                if sampled is not None:
+                    sampled.close()
                 env.close()
     except BaseException as error:
         metadata.update(status="failed", error=str(error))

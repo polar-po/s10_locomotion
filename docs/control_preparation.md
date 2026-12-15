@@ -76,3 +76,35 @@ Each fixed planar evaluation column now has its own incline configuration in cas
 order, since the root reset and support reward index the configuration list by
 terrain column. This avoids out-of-range indexing when there are more cases than
 distinct slope types. Existing training terrain configurations are not changed.
+
+
+## PD 200 Hz 고정 비교 (V16 미확정)
+
+    python scripts/test_control_period.py --checkpoint /path/model.pt --output results/pd200 --variants A_FIXED C_FIXED E_FIXED
+
+| Variant | physics dt | PD dt | policy dt | wheel D |
+|---|---:|---:|---:|---:|
+| A_FIXED | 5ms | 5ms | 20ms | 0.8 |
+| C_FIXED | 2.5ms | 5ms | 20ms | 0.8 |
+| E_FIXED | 1ms | 5ms | 20ms | 0.8 |
+
+실제 S10의 내부 제어 주기는 미확인이다. 200Hz는 기존 모델을 보존하기 위한
+가정이다. 기존 A-E는 PD도 physics마다 계산했으므로 구분한다. C_FIXED와 E_FIXED는
+동일한 explicit PD/토크 포화/강도 모델을 5ms마다 계산하고 완성 토크를 각각
+2개/5개 물리 스텝에 영차 유지한다. 지연 버퍼도 5ms마다 갱신한다.
+평가 실행에서만 controller를 attach하며 학습/체크포인트/공유 IsaacLab은 변경하지 않는다.
+초기 환경 생성은 계측 밖이고 첫 평가 step부터 200Hz 스케줄이 적용된다.
+모든 policy step의 실제 compute 및 PD update 횟수와 부분 reset 경계를 검사한다.
+
+16개 관절 전체를 physics-rate로 저장한다. joint_physics_<group>.npy는
+[step, env, joint, field] float32, joint_physics_index.npz는 시간/PD tick/reset,
+pd_cadence.json은 필드/관절 순서 및 실제 호출 수, joint_physics_summary.json은
+마지막 3초와 전체 0.5초 창의 공통 80-100Hz RMS를 저장한다.
+reset 오염 창은 제외한다. 100Hz Nyquist의 위상 의존성과 스펙트럼 누출에
+주의하고 원시 파형도 확인한다. 토크 hold는 기록된 actuator 출력에서 검사하며
+실제 solver 접촉력이나 최종 내부 제약 토크를 측정하는 것은 아니다.
+원래 A/C/E도 --all-joint-trace로 동일 포맷의 비교가 가능하다.
+--no-physics-trace는 계측 없이 cadence만 검사한다. 전체 계측은 E에서
+수백 MB 이상의 디스크와 동기화 비용을 쓰므로 반복 수 증가 전에 용량을 확인한다.
+nominal과 randomized는 새 폴더에 따로 실행한다. 원래 발진 사례의 동일 초기 상태
+고정 replay 및 실제 모터와 대조는 후속 검증이다. 이 변경은 GPU 실행 미검증이다.

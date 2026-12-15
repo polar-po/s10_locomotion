@@ -102,3 +102,38 @@ def test_stage1_gain_event_updates_the_effort_path_in_same_episode():
     effort = compute(model, 0.01)
     torch.testing.assert_close(effort[[1, 3]], torch.full((2, 2), 80 * 0.7 * 0.85 * 0.01 * 1.1))
     torch.testing.assert_close(effort[[0, 2]], torch.full((2, 2), 56 * 0.01 * 1.1))
+
+
+@pytest.mark.parametrize("hold", (1, 2, 5))
+def test_sampled_pd_holds_final_torque_and_delays_only_on_pd_ticks(hold):
+    from s10_locomotion.sampled_pd import SampledPD
+
+    model = actuator(delay=1)
+    records = []
+    model.sampled_pd_experiment = SampledPD(hold, lambda data, tick: records.append((data.clone(), tick)))
+
+    def step(position, velocity=0.0):
+        return model.compute(
+            ArticulationActions(joint_positions=torch.full((4, 2), position),
+                                joint_velocities=torch.zeros(4, 2),
+                                joint_efforts=torch.zeros(4, 2)),
+            torch.zeros(4, 2), torch.full((4, 2), velocity),
+        ).joint_efforts.clone()
+
+    for _ in range(hold):
+        torch.testing.assert_close(step(0.0), torch.zeros(4, 2))
+    for _ in range(hold):
+        torch.testing.assert_close(step(1.0), torch.zeros(4, 2))
+    first = step(0.0)
+    torch.testing.assert_close(first, torch.full((4, 2), 55.0))
+    # Change actual velocity within the held interval. No re-clipping or PD.
+    for _ in range(hold - 1):
+        torch.testing.assert_close(step(10.0, 25.0), first)
+    assert model.sampled_pd_experiment.updates == 3
+    assert [tick for _, tick in records] == [i % hold == 0 for i in range(3 * hold)]
+    model.reset(torch.tensor([1, 3]))  # policy-aligned reset is allowed
+    assert model.sampled_pd_experiment.calls == 3 * hold
+    if hold > 1:
+        step(0.0)
+        with pytest.raises(RuntimeError, match="reset during"):
+            model.reset(None)

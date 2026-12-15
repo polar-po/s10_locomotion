@@ -59,6 +59,9 @@ class RandomPDActuator(DelayedPDActuator):
         self._zeros_effort = torch.zeros_like(self.computed_effort)
 
     def reset(self, env_ids: Sequence[int]):
+        experiment = getattr(self, "sampled_pd_experiment", None)
+        if experiment is not None:
+            experiment.check_reset_boundary()
         super().reset(env_ids)
 
         if env_ids is None or (isinstance(env_ids, slice) and env_ids == slice(None)):
@@ -112,6 +115,12 @@ class RandomPDActuator(DelayedPDActuator):
         joint_pos: torch.Tensor,
         joint_vel: torch.Tensor,
     ) -> ArticulationActions:
+        experiment = getattr(self, "sampled_pd_experiment", None)
+        if experiment is not None:
+            return experiment.compute(self, control_action, joint_pos, joint_vel)
+        return self._compute_pd(control_action, joint_pos, joint_vel)
+
+    def _compute_pd(self, control_action, joint_pos, joint_vel):
         # Opt-in evaluation hook: no copies or logging during normal training/play.
         diagnostic = getattr(self, "diagnostic_callback", None)
         target_before_delay = control_action.joint_velocities.clone() if diagnostic is not None else None
@@ -143,6 +152,9 @@ class RandomPDActuator(DelayedPDActuator):
             diagnostic(target_before_delay, control_action.joint_velocities, joint_vel,
                        self.computed_effort, self.applied_effort, self.random_damping)
 
+        experiment = getattr(self, "sampled_pd_experiment", None)
+        if experiment is not None and experiment.record is not None:
+            experiment.capture_delayed(control_action)
         control_action.joint_efforts = self.applied_effort
         control_action.joint_positions = None
         control_action.joint_velocities = None
