@@ -131,8 +131,8 @@ def assess_gate(summary, checkpoint_sha256, walking, learning_role, randomized=F
 
 
 def validate_gate_report(report, walking, learning_role, revision=8):
-    if revision == 15:
-        return validate_quality_gate(report, walking, learning_role)
+    if revision in (15, 16):
+        return validate_quality_gate(report, walking, learning_role, revision=revision)
     if revision in (9, 10, 101, 11, 12, 13, 14):
         return validate_capability_gate(report, walking, learning_role, revision)
     if revision != 8:
@@ -168,6 +168,7 @@ def capability_gate_schema(revision):
         13: "s10_stage1_v13_gate_1",
         14: "s10_stage1_v14_gate_1",
         15: "s10_stage1_v15_axis_phase_gate_1",
+        16: "s10_stage1_v16_axis_phase_gate_1",
     }.get(revision)
 
 
@@ -265,7 +266,7 @@ def quality_gate_cases(walking, repeats=3):
 
 
 def assess_quality_gate(summary, checkpoint_sha256, walking, learning_role, randomized=False, *, revision=15):
-    if revision != 15:
+    if revision not in (15, 16):
         raise ValueError("축별/위상별 완료 gate는 v15 전용입니다.")
     required = {
         (c["name"], tuple(c["command"]), c["terrain"], c["angle"], c["amplitude"]) for c in quality_gate_cases(walking)
@@ -335,8 +336,8 @@ def assess_quality_gate(summary, checkpoint_sha256, walking, learning_role, rand
             )
         )
     return dict(
-        schema=capability_gate_schema(15),
-        revision=15,
+        schema=capability_gate_schema(revision),
+        revision=revision,
         status="completed",
         walking=walking,
         learning_role=learning_role,
@@ -349,15 +350,15 @@ def assess_quality_gate(summary, checkpoint_sha256, walking, learning_role, rand
     )
 
 
-def validate_quality_gate(report, walking, learning_role):
+def validate_quality_gate(report, walking, learning_role, revision=15):
     required = {
         (c["name"], tuple(c["command"]), c["terrain"], c["angle"], c["amplitude"]) for c in quality_gate_cases(walking)
     }
     rows = report.get("cases", [])
     actual = {(r["name"], tuple(r["command"]), r["terrain"], r["angle"], r["amplitude"]) for r in rows}
     if (
-        report.get("schema") != capability_gate_schema(15)
-        or report.get("revision") != 15
+        report.get("schema") != capability_gate_schema(revision)
+        or report.get("revision") != revision
         or report.get("status") != "completed"
         or report.get("walking") != walking
         or report.get("learning_role") != learning_role

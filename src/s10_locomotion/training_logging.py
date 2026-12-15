@@ -128,12 +128,12 @@ def configure_training_console(logger, revision=9):
     if getattr(logger, "_s10_console_selected", False):
         return
     selected_print = _console_print
-    if revision in (10, 101, 11, 12, 13, 14, 15):
+    if revision in (10, 101, 11, 12, 13, 14, 15, 16):
         previous_stages = {}
         previous_episode_rows = []
         metrics = (
             V12_CONSOLE_METRICS
-            if revision in (12, 13, 14, 15)
+            if revision in (12, 13, 14, 15, 16)
             else V11_CONSOLE_METRICS
             if revision == 11
             else V10_CONSOLE_METRICS

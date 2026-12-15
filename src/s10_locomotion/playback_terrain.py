@@ -10,7 +10,7 @@ def configure_compact_terrain(env_cfg):
     if original is None or set(original.sub_terrains) != set(names):
         raise ValueError("작은 재생 지도는 1단계의 평지·요철·양방향 경사 설정에만 적용합니다.")
     revision = getattr(env_cfg, "stage1_revision", 0)
-    repeated = revision in (10, 101, 11, 12, 13, 14, 15)
+    repeated = revision in (10, 101, 11, 12, 13, 14, 15, 16)
     # Keep the flat start in column 0; the descending/inverted slope is next.
     if repeated:
         names = ("flat", "slope_inv", "low_rough", "slope")
