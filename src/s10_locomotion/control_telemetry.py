@@ -96,16 +96,18 @@ class ControlTelemetry:
             raise RuntimeError("이전 계측 행을 end()로 완료해야 합니다.")
         d, term = self.robot.data, self.term
         row = {"time_before_s": self.env.common_step_counter * self.env.step_dt}
-        if getattr(self.env.cfg, "stage1_revision", None) in (12, 13, 14):
+        if getattr(self.env.cfg, "stage1_revision", None) in (12, 13, 14, 15):
             # 장시간 정지의 누적 변위·방향 변화와 clock 상태를 재생 없이 분석합니다.
             _put(row, "base_position_world", d.root_link_pos_w.torch[0], ("x", "y", "z"))
             forward = quat_apply(d.root_quat_w.torch[:1], d.root_quat_w.torch.new_tensor([[1.0, 0.0, 0.0]]))[0]
             row["base_heading_rad"] = float(torch.atan2(forward[1], forward[0]))
             row["gait_phase"] = float(term.phase[0])
             row["gait_amplitude"] = float(term.gait_amplitude[0])
-        if getattr(self.env.cfg, "stage1_revision", None) == 14:
+        if getattr(self.env.cfg, "stage1_revision", None) in (14, 15):
             row["gait_frequency_hz"] = float(term.gait_frequency[0])
-            row["gait_duty_factor"] = float(term.cfg.duty_factor)
+            row["gait_duty_factor"] = (
+                float(term.gait_duty[0]) if hasattr(term, "gait_duty") else float(term.cfg.duty_factor)
+            )
             row["posture_settle_age_s"] = float(term.posture_settle_age[0])
             row["posture_settle_blend"] = float(
                 term.posture_blend[0]

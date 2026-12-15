@@ -73,6 +73,12 @@ class SensorVelocityActor(VelocityActor):
     frame_sizes = (57, 60)
 
 
+class GaitVelocityActor(VelocityActor):
+    """센서 50개 추정기는 유지하고 Walk 현재 Duty 관측을 추가합니다."""
+
+    frame_sizes = (57, 61)
+
+
 class _ExportVelocityActor(nn.Module):
     """policy 히스토리만 입력받습니다. Critic/속도 정답은 내보내지 않습니다."""
 

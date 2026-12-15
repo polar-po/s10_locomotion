@@ -131,6 +131,8 @@ def assess_gate(summary, checkpoint_sha256, walking, learning_role, randomized=F
 
 
 def validate_gate_report(report, walking, learning_role, revision=8):
+    if revision == 15:
+        return validate_quality_gate(report, walking, learning_role)
     if revision in (9, 10, 101, 11, 12, 13, 14):
         return validate_capability_gate(report, walking, learning_role, revision)
     if revision != 8:
@@ -165,6 +167,7 @@ def capability_gate_schema(revision):
         12: "s10_stage1_v12_gate_1",
         13: "s10_stage1_v13_gate_1",
         14: "s10_stage1_v14_gate_1",
+        15: "s10_stage1_v15_axis_phase_gate_1",
     }.get(revision)
 
 
@@ -240,3 +243,128 @@ def validate_capability_gate(report, walking, learning_role, revision=9):
         raise ValueError(f"v{revision} 완료 평가의 역할·조건·기준이 현재 계약과 다릅니다.")
     if report.get("passed") is not True or any(c.get("passed") is not True or c.get("failed") for c in cases):
         raise ValueError(f"v{revision} 완료 평가에 실패한 조건이 있습니다.")
+
+
+QUALITY_GATE_THRESHOLDS = CAPABILITY_GATE_THRESHOLDS | {
+    "stance_contact_rate": 0.80,
+    "swing_contact_free_rate": 0.60,
+    "swing_clearance_rmse_m": 0.04,
+}
+
+
+def quality_gate_cases(walking, repeats=3):
+    cases = gate_cases(walking, repeats)
+    if walking:
+        # v15의 최종 전후진 목표 1m/s도 완료 표에 포함합니다. yaw 범위는 유지합니다.
+        for case in cases:
+            command = list(case["command"])
+            if abs(command[0]) == 0.8:
+                command[0] = float(np.sign(command[0]))
+            case["command"] = tuple(command)
+    return cases
+
+
+def assess_quality_gate(summary, checkpoint_sha256, walking, learning_role, randomized=False, *, revision=15):
+    if revision != 15:
+        raise ValueError("축별/위상별 완료 gate는 v15 전용입니다.")
+    required = {
+        (c["name"], tuple(c["command"]), c["terrain"], c["angle"], c["amplitude"]) for c in quality_gate_cases(walking)
+    }
+    grouped = defaultdict(list)
+    for row in summary:
+        grouped[(row["name"], tuple(row["command"]), row["terrain"], row["angle"], row["amplitude"])].append(row)
+    if set(grouped) != required:
+        raise ValueError("v15 완료 표의 명령/지형 조건이 누락되었거나 변경되었습니다.")
+    results = []
+    for key, rows in grouped.items():
+        if len(rows) < 3 or len({r["repeat"] for r in rows}) != len(rows):
+            raise ValueError("각 조건에 중복 없는 최소 3회 반복이 필요합니다.")
+        failed, scores = [], {}
+        checks = {
+            "survival_fraction": np.mean([r["first_reset_s"] is None for r in rows]),
+            "support_fraction": np.mean([r["braking"].get("support_fraction", 0) for r in rows]),
+        }
+        if key[0] != "stop":
+            checks["tracking_fraction"] = np.mean([r["motion"]["tracking_fraction"] for r in rows])
+        if key[2] != "slope":
+            checks["quiet_fraction"] = np.mean([r["braking"]["quiet_fraction"] for r in rows])
+        if key[0] == "stop":
+            checks["motion_support_fraction"] = np.mean([r["motion"].get("support_fraction", 0) for r in rows])
+            if key[2] != "slope":
+                checks["motion_quiet_fraction"] = np.mean([r["motion"]["quiet_fraction"] for r in rows])
+        if key[2] == "slope":
+            checks["terrain_exposure_fraction"] = np.mean(
+                [r["motion"].get("terrain_exposure_fraction", 0) for r in rows]
+            )
+        for name, value in checks.items():
+            threshold = QUALITY_GATE_THRESHOLDS.get(name.replace("motion_", ""), 1)
+            scores[name] = float(value)
+            if not np.isfinite(value) or value < threshold:
+                failed.append(name)
+        if walking and key[0] != "stop":
+            for field, threshold_name, maximum in (
+                ("stance_contact_rate_each", "stance_contact_rate", False),
+                ("swing_contact_free_rate_each", "swing_contact_free_rate", False),
+                ("swing_clearance_rmse_each_m", "swing_clearance_rmse_m", True),
+            ):
+                values = [r["motion"].get("gait_quality", {}).get(field, [None] * 4) for r in rows]
+                if any(len(v) != 4 or any(x is None or not np.isfinite(x) for x in v) for v in values):
+                    failed.append(field)
+                    continue
+                mean = np.mean(values, axis=0)
+                scores[field] = mean.tolist()
+                if (
+                    mean.max() > QUALITY_GATE_THRESHOLDS[threshold_name]
+                    if maximum
+                    else mean.min() < QUALITY_GATE_THRESHOLDS[threshold_name]
+                ):
+                    failed.append(field)
+            rolling = np.mean([r["motion"].get("contact_wheel_speed_mean", float("inf")) for r in rows])
+            if not np.isfinite(rolling) or rolling > QUALITY_GATE_THRESHOLDS["contact_wheel_speed_mean"]:
+                failed.append("contact_wheel_speed_mean")
+        results.append(
+            dict(
+                name=key[0],
+                command=key[1],
+                terrain=key[2],
+                angle=key[3],
+                amplitude=key[4],
+                passed=not failed,
+                failed=failed,
+                **scores,
+            )
+        )
+    return dict(
+        schema=capability_gate_schema(15),
+        revision=15,
+        status="completed",
+        walking=walking,
+        learning_role=learning_role,
+        checkpoint_sha256=checkpoint_sha256,
+        randomized=randomized,
+        conditions="axis-wise strict tracking; phase-normalized gait; adaptive slope support; 3+ repeats",
+        thresholds=dict(QUALITY_GATE_THRESHOLDS),
+        passed=all(c["passed"] for c in results),
+        cases=results,
+    )
+
+
+def validate_quality_gate(report, walking, learning_role):
+    required = {
+        (c["name"], tuple(c["command"]), c["terrain"], c["angle"], c["amplitude"]) for c in quality_gate_cases(walking)
+    }
+    rows = report.get("cases", [])
+    actual = {(r["name"], tuple(r["command"]), r["terrain"], r["angle"], r["amplitude"]) for r in rows}
+    if (
+        report.get("schema") != capability_gate_schema(15)
+        or report.get("revision") != 15
+        or report.get("status") != "completed"
+        or report.get("walking") != walking
+        or report.get("learning_role") != learning_role
+        or report.get("thresholds") != QUALITY_GATE_THRESHOLDS
+        or actual != required
+        or len(rows) != len(required)
+    ):
+        raise ValueError("v15 완료 평가의 역할·조건·기준이 현재 계약과 다릅니다.")
+    if report.get("passed") is not True or any(r.get("passed") is not True or r.get("failed") for r in rows):
+        raise ValueError("v15 완료 평가에 실패한 조건이 있습니다.")
