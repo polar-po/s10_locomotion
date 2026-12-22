@@ -55,7 +55,7 @@ r_support = -0.30 × C_geom × (정지 명령이면 2.0, 이동 명령이면 1.0
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v11.sh both teacher
+bash scripts/legacy/train_stage1_v11.sh both teacher
 ```
 
 주행 5000회가 정상 종료되면 보행 5000회를 시작합니다. 오류나 중단 시 다음 학습을 시작하지 않습니다.

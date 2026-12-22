@@ -1,0 +1,3 @@
+metric,last_iteration,last_value,tail_mean,tail_samples,nonfinite_samples,last_sample_count,sample_count_iteration
+Exposure/observed_seconds,999,19.980266571044922,213.02116732979485,287,0,999.0,999
+Exposure/stop_seconds,999,7.879993438720703,74.68296657071711,287,0,999.0,999

@@ -161,3 +161,61 @@ class SpeedPanel:
 
     def close(self):
         self.closed = True
+
+
+def sensor_keyboard_ranges(term):
+    """Leave the saved controller contract untouched when choosing V21 Play defaults."""
+    if hasattr(term, "full_hold"):
+        r = term.cfg.ranges
+        return r.lin_vel_x, r.lin_vel_y, r.ang_vel_z
+    return term.cfg.keyboard_ranges
+
+
+class SensorSpeedPanel(SpeedPanel):
+    """V17 has fixed command bounds and no claimed learned speed limit or ramp."""
+
+    def __init__(self, term, viewer, display=None):
+        from types import SimpleNamespace
+
+        # Reuse viewer lifecycle and slider initialization only.
+        adapter = SimpleNamespace(cfg=SimpleNamespace(ranges=term.cfg.ranges,
+            initial_ranges=sensor_keyboard_ranges(term), improved_control=False))
+        super().__init__(adapter, None, viewer)
+        self.display = display
+        self.term = term
+
+    def target(self, term):
+        keys = {key for key in (*KEYS, "x") if self.viewer.is_key_down(key)}
+        if "x" in keys:
+            self.stop_latched = True
+        elif not keys.intersection(KEYS):
+            self.stop_latched = False
+        if self.closed or self.block_keyboard or self.stop_latched:
+            keys = set()
+        self.requested = slider_command(keys, self.speeds, self.bounds)
+        return self.requested
+
+    def draw_controls(self, imgui):
+        if self.display is not None:
+            self.display.draw(imgui)
+        elif hasattr(self.term, "full_hold"):
+            state = int(self.term.controller.state[0])
+            hold = "Full Holding" if self.term.full_hold.active[0] else "Wheel Holding"
+            imgui.text(f"V{self.term._env.cfg.stage1_revision}  " + ("Moving", "Deceleration", hold, "Recovery")[state])
+        else:
+            imgui.text("V17: fixed training bounds; immediate command changes.")
+        imgui.text("Hold I/K/J/L/U/O; release or X to stop.")
+        for index, (key, label, maximum) in enumerate(zip(KEYS, LABELS, self.maxima, strict=True)):
+            if maximum <= 0:
+                continue
+            unit = "m/s" if index < 4 else "rad/s"
+            changed, value = imgui.slider_float(f"[{key.upper()}] {label} ({unit})##v17_{key}",
+                                                float(self.speeds[index]), 0.0, maximum, "%.2f")
+            if changed:
+                self.set_value(index, value)
+        if imgui.button("STOP##v17_stop"):
+            self.stop_latched = True
+        imgui.text("Requested: " + self._format(self.requested))
+        imgui.text("Feasible command: " + self._format(self.command))
+        if not hasattr(self.term, "full_hold"):
+            imgui.text("Walk combinations may be scaled to the gait workspace.")

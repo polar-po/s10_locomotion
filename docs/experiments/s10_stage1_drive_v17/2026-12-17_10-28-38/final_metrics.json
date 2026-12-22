@@ -1,0 +1,262 @@
+{
+  "final_iteration": 390,
+  "tail_iteration_range": [
+    0,
+    390
+  ],
+  "aggregation": "mean of recorded scalar samples; not an episode-count-weighted mean; missing != zero",
+  "metrics": {
+    "Curriculum/terrain_levels": {
+      "last_iteration": 390,
+      "last_value": 3.8872275352478027,
+      "tail_mean": 1.670835571558884,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/action_rate_l2": {
+      "last_iteration": 390,
+      "last_value": -0.04398255795240402,
+      "tail_mean": -0.1770695578640379,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/ang_vel_xy_l2": {
+      "last_iteration": 390,
+      "last_value": -0.010863549076020718,
+      "tail_mean": -0.036095692083010895,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/drive_contact": {
+      "last_iteration": 390,
+      "last_value": 0.22684542834758759,
+      "tail_mean": 0.32071260069115826,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/height": {
+      "last_iteration": 390,
+      "last_value": -0.01720673404633999,
+      "tail_mean": -0.0270041399317819,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_acc_l2": {
+      "last_iteration": 390,
+      "last_value": -0.035376884043216705,
+      "tail_mean": -0.11081652277532746,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_pos_limits": {
+      "last_iteration": 390,
+      "last_value": 0.0,
+      "tail_mean": -3.050489617031269e-05,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/joint_torques_l2": {
+      "last_iteration": 390,
+      "last_value": -0.008720999583601952,
+      "tail_mean": -0.011930751642557648,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/lin_vel_z_l2": {
+      "last_iteration": 390,
+      "last_value": -0.01830611191689968,
+      "tail_mean": -0.021562950523651165,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/orientation": {
+      "last_iteration": 390,
+      "last_value": -0.00747670978307724,
+      "tail_mean": -0.00990104239554079,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/posture": {
+      "last_iteration": 390,
+      "last_value": -0.09961789846420288,
+      "tail_mean": -0.18138149818179228,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/track_ang_vel_z_exp": {
+      "last_iteration": 390,
+      "last_value": 1.425962209701538,
+      "tail_mean": 1.9753360370188342,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/track_lin_vel_xy_exp": {
+      "last_iteration": 390,
+      "last_value": 2.4255528450012207,
+      "tail_mean": 3.640585344846901,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Reward/undesired_contacts": {
+      "last_iteration": 390,
+      "last_value": 0.0,
+      "tail_mean": -0.0016229711963636605,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/bad_orientation_2": {
+      "last_iteration": 390,
+      "last_value": 0.0011189779033884406,
+      "tail_mean": 0.00314016257866837,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/illegal_contact": {
+      "last_iteration": 390,
+      "last_value": 0.0,
+      "tail_mean": 0.0019139959222601835,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/terrain_out_of_bounds": {
+      "last_iteration": 390,
+      "last_value": 0.0,
+      "tail_mean": 5.203338134932615e-05,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Episode_Termination/time_out": {
+      "last_iteration": 390,
+      "last_value": 0.9988810420036316,
+      "tail_mean": 0.8885848057239562,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Loss/entropy": {
+      "last_iteration": 390,
+      "last_value": 0.6083667278289795,
+      "tail_mean": 8.526815804679071,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Loss/learning_rate": {
+      "last_iteration": 390,
+      "last_value": 0.0001316872367169708,
+      "tail_mean": 0.0004556326302336505,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Loss/surrogate": {
+      "last_iteration": 390,
+      "last_value": -0.0010603272821754217,
+      "tail_mean": -0.004492492726197682,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Loss/value": {
+      "last_iteration": 390,
+      "last_value": 0.04711006209254265,
+      "tail_mean": 0.07170924111066954,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/error_vel_xy": {
+      "last_iteration": 390,
+      "last_value": 0.19242575764656067,
+      "tail_mean": 0.19277147910631526,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/error_vel_yaw": {
+      "last_iteration": 390,
+      "last_value": 0.19237756729125977,
+      "tail_mean": 0.29015384519191656,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/front_width_m": {
+      "last_iteration": 390,
+      "last_value": 0.3510456085205078,
+      "tail_mean": 0.3510111325689594,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/hip_torque_abs_nm": {
+      "last_iteration": 390,
+      "last_value": 6.607397079467773,
+      "tail_mean": 4.574343126448219,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/holding_fraction": {
+      "last_iteration": 390,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/rear_width_m": {
+      "last_iteration": 390,
+      "last_value": 0.40018588304519653,
+      "tail_mean": 0.3463364628803395,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/recovery_fraction": {
+      "last_iteration": 390,
+      "last_value": 0.0,
+      "tail_mean": 0.0,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Metrics/base_velocity/scheduler_feasible": {
+      "last_iteration": 390,
+      "last_value": 1.0,
+      "tail_mean": 0.9929667519181585,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Perf/collection_time": {
+      "last_iteration": 390,
+      "last_value": 3.5351450443267822,
+      "tail_mean": 3.3365018660455106,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Perf/learning_time": {
+      "last_iteration": 390,
+      "last_value": 0.27933335304260254,
+      "tail_mean": 0.2845321689420344,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Perf/total_fps": {
+      "last_iteration": 390,
+      "last_value": 25771.0,
+      "tail_mean": 27208.50127877238,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Policy/mean_std": {
+      "last_iteration": 390,
+      "last_value": 0.2732342481613159,
+      "tail_mean": 0.46474967260494865,
+      "tail_samples": 391,
+      "nonfinite_samples": 0
+    },
+    "Train/mean_episode_length": {
+      "last_iteration": 390,
+      "last_value": 979.719970703125,
+      "tail_mean": 866.1110176733649,
+      "tail_samples": 389,
+      "nonfinite_samples": 0
+    },
+    "Train/mean_reward": {
+      "last_iteration": 390,
+      "last_value": 146.5990447998047,
+      "tail_mean": 105.42385414541533,
+      "tail_samples": 389,
+      "nonfinite_samples": 0
+    }
+  }
+}

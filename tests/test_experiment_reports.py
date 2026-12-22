@@ -96,6 +96,27 @@ def test_tail_uses_iteration_window_and_keeps_nonfinite_missing():
     }
 
 
+def test_stop_summary_uses_middle_event_counts_and_sample_weighted_rms():
+    prefix = "Metrics/base_velocity/"
+    scalars = {
+        prefix + "Exposure/stop_seconds": [(499, 4, 0), (500, 6, 0), (501, 9, 0), (1000, 5, 0)],
+        prefix + "State/Holding/seconds": [(499, 0, 0), (500, 2, 0), (501, 5, 0), (1000, 0, 0)],
+        prefix + "Stop/Events/holding_entries": [(499, 0, 0), (500, 1, 0), (501, 2, 0), (1000, 0, 0)],
+        prefix + "Stop/Holding/speed_rms_mps": [(500, 0.1, 0), (501, 0.3, 0)],
+        prefix + "Samples/Stop/Holding/speed_rms_mps": [(500, 9, 0), (501, 1, 0)],
+        prefix + "Stop/Training/prepared_selected": [(500, 3, 0)],
+        prefix + "Stop/Training/prepared_entered": [(501, 2, 0)],
+        prefix + "Stop/Training/preparation_timeout": [(501, 1, 0)],
+        prefix + "Stop/Training/Origin/InitialPrepared/stop_seconds": [(501, 10, 0)],
+        prefix + "Stop/Training/Origin/InitialPrepared/holding_seconds": [(501, 7, 0)],
+    }
+    summary = "\n".join(reports._stop_progress(scalars, 1000))
+    assert "| 500–999 | 15.0 | 7.0 | 3 | 미관측 / 미관측 | 0.134 |" in summary
+    assert "| 1000–1000 | 5.0 | 0.0 | 0 | 미관측 / 미관측 | 미관측 |" in summary
+    assert "| 500–999 | 3 / 2 / 1 |" in summary
+    assert "| `Origin/InitialPrepared` | 10.0 | 7.0 | 미관측 |" in summary
+
+
 @pytest.mark.parametrize(
     "error,status", [(None, "completed"), (ValueError("bad"), "failed"), (KeyboardInterrupt(), "interrupted")]
 )

@@ -2,18 +2,19 @@
 
 import argparse
 from collections.abc import Callable
-from datetime import datetime
 from pathlib import Path
 
 from isaaclab.utils import replace
 
 from s10_locomotion.playback_terrain import configure_compact_terrain
+from s10_locomotion.playback_ui import sensor_keyboard_ranges
 from s10_locomotion.tasks.locomotion.config.s10.stage1.commands import Stage1VelocityCommand
 from s10_locomotion.tasks.locomotion.config.s10.stage1.curriculum import (
     KinematicVelocityCommand,
-    UnifiedVelocityCommand,
     SensorVelocityCommand,
+    UnifiedVelocityCommand,
 )
+from s10_locomotion.tasks.locomotion.config.s10.stage1.sensor_control import SensorControlCommand
 from s10_locomotion.tasks.locomotion.mdp.commands import UniformThresholdVelocityCommand
 
 CONTROLS = """시각화 창을 클릭하고 영문 입력 상태에서 조작하세요.
@@ -175,9 +176,36 @@ class UnifiedKeyboardVelocityCommand(_Stage1KeyboardMixin, UnifiedVelocityComman
         pass
 
 
+class SensorControlKeyboardCommand(SensorControlCommand):
+    """Keyboard commands use the same clock, state machine, and references as training."""
+
+    def _resample_command(self, env_ids):
+        self.requested[env_ids] = 0
+
+    def _update_command(self):
+        viewer = next((v for v in self._env.sim.visualizers if v.cfg.visualizer_type == "newton_gl"), None)
+        if viewer is None:
+            raise RuntimeError("키보드 재생에는 --viz newton_gl이 필요합니다.")
+        panel = getattr(self, "speed_panel", None)
+        if panel is not None:
+            self.set_command(panel.target(self))
+        else:
+            from types import SimpleNamespace
+
+            keyboard = SimpleNamespace(ranges=self.cfg.ranges, initial_ranges=sensor_keyboard_ranges(self))
+            self.set_command(stage1_keyboard_velocity(viewer.is_key_down, keyboard))
+        super()._update_command()
+
+
 def configure_keyboard(env_cfg):
     """이 재생 인스턴스의 명령 소스를 바꾸고 시간 제한 자동 종료를 해제합니다."""
     command = env_cfg.commands.base_velocity
+    if getattr(env_cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22):
+        env_cfg.validate_control_contract()
+        env_cfg.commands.base_velocity = replace(command, class_type=SensorControlKeyboardCommand)
+        env_cfg.curriculum.terrain_levels = None
+        env_cfg.terminations.time_out = None
+        return
     stage1 = issubclass(command.class_type, Stage1VelocityCommand)
     keyboard_type = Stage1KeyboardVelocityCommand if stage1 else KeyboardVelocityCommand
     if getattr(env_cfg, "stage1_revision", None) == 16:
@@ -216,9 +244,7 @@ def parse_args(argv=None):
     parser.add_argument("--training_map", action="store_true", help="작은 재생 지도 대신 원래 학습 지도를 사용합니다.")
     parser.add_argument("--fast", action="store_true", help="실시간 속도 제한을 해제합니다.")
     parser.add_argument("--no_control_plots", action="store_true", help="S10 제어 계측 Live Plots를 끕니다.")
-    parser.add_argument(
-        "--telemetry-output", type=Path, help="자동 저장 폴더 대신 사용할 새 경로 (기본: results/play_control/실행시각)"
-    )
+    parser.add_argument("--telemetry-output", type=Path, help="제어 기록을 저장할 새 폴더 (생략하면 저장하지 않음)")
     speed_ui = parser.add_mutually_exclusive_group()
     speed_ui.add_argument("--speed-ui", dest="speed_ui", action="store_true", help="키별 속도 UI (기본)")
     speed_ui.add_argument("--no-speed-ui", dest="speed_ui", action="store_false", help="기존 Shift 키보드 방식")
@@ -246,15 +272,6 @@ def parse_args(argv=None):
     return args, overrides
 
 
-def telemetry_output_path(args):
-    """기본 계측은 실행마다 새 경로를 사용합니다. 명시한 저장 경로는 그대로 유지합니다."""
-    if args.telemetry_output is not None:
-        return args.telemetry_output
-    if args.no_control_plots:
-        return None
-    return Path("results/play_control") / datetime.now().strftime("%Y-%m-%d_%H-%M-%S_%f")
-
-
 def prepare_configs(args, overrides=()):
     from isaaclab_rl.rsl_rl import check_rsl_rl_version, handle_deprecated_rsl_rl_cfg
 
@@ -280,7 +297,10 @@ def prepare_configs(args, overrides=()):
         command.keyboard_untrained = args.untrained_limits
     # 추론에서는 학습용 증강을 만들 필요가 없습니다.
     agent_cfg.algorithm.symmetry_cfg = None
-    if issubclass(env_cfg.commands.base_velocity.class_type, Stage1VelocityCommand) and not args.training_map:
+    if (
+        issubclass(env_cfg.commands.base_velocity.class_type, (Stage1VelocityCommand, SensorControlCommand))
+        and not args.training_map
+    ):
         configure_compact_terrain(env_cfg)
     return env_cfg, agent_cfg
 
@@ -290,6 +310,15 @@ def validate_checkpoint_revision(checkpoint, env_cfg):
     import yaml
 
     revision = getattr(env_cfg, "stage1_revision", None)
+    if revision in (17, 18, 19, 20, 21, 22):
+        import torch
+
+        from s10_locomotion.baseline_runner import prepare_playback_contract
+
+        saved = torch.load(checkpoint, weights_only=False, map_location="cpu")
+        infos = saved.get("infos") or {}
+        prepare_playback_contract(env_cfg, infos.get("s10_control_contract"))
+        return infos
     params = Path(checkpoint).expanduser().resolve().parent / "params" / "env.yaml"
     if revision in (6, 7, 8, 9, 10, 101, 11, 12, 13, 14, 15, 16) and not params.is_file():
         raise ValueError(f"v{revision} 행동 의미를 확인하려면 체크포인트의 params/env.yaml이 필요합니다.")
@@ -356,11 +385,16 @@ def main(argv=None):
     env_cfg, agent_cfg = prepare_configs(args, overrides)
     print(f"Task: {args.task}\nCheckpoint: {checkpoint}")
     print("키보드 재생: 20초 자동 종료 해제. 초기 자세·물성·모터 랜덤화는 task 설정을 유지합니다.")
-    if issubclass(env_cfg.commands.base_velocity.class_type, Stage1VelocityCommand) and not args.training_map:
+    if (
+        issubclass(env_cfg.commands.base_velocity.class_type, (Stage1VelocityCommand, SensorControlCommand))
+        and not args.training_map
+    ):
         generator = env_cfg.scene.terrain.terrain_generator
         sx, sy = generator.size
-        print(f"재생 지도: {sx:g}×{sy:g}m 타일 {generator.num_rows}행×{generator.num_cols}열, "
-              f"총 {sx * generator.num_rows:g}×{sy * generator.num_cols:g}m(외곽 제외).")
+        print(
+            f"재생 지도: {sx:g}×{sy:g}m 타일 {generator.num_rows}행×{generator.num_cols}열, "
+            f"총 {sx * generator.num_rows:g}×{sy * generator.num_cols:g}m(외곽 제외)."
+        )
         print("열(+Y): " + " → ".join(generator.sub_terrains) + ". 행(+X): 낮은 난도 → 높은 난도.")
     else:
         print("지도: 원래 학습 지도.")
@@ -383,17 +417,42 @@ def main(argv=None):
                 else:
                     restore_progress(env.unwrapped, state)
             policy = runner.get_inference_policy(device=wrapped.device)
-            if args.speed_ui and isinstance(term, Stage1VelocityCommand):
+            display = None
+            if isinstance(term, SensorControlCommand) and hasattr(term, "full_hold"):
+                from s10_locomotion.playback_holding import HoldingDisplay
+
+                display = HoldingDisplay(term)
+                print("상태 구  파랑 주행 / 노랑 감속 / 주황 바퀴 고정 / 초록 전체 고정 / 빨강 회복")
+            if args.speed_ui and isinstance(term, SensorControlCommand):
+                from s10_locomotion.playback_ui import SensorSpeedPanel
+
+                viewer = next(viz for viz in env.unwrapped.sim.visualizers if viz.cfg.visualizer_type == "newton_gl")
+                panel = SensorSpeedPanel(term, viewer, display)
+                panel.attach()
+                term.speed_panel = panel
+            elif args.speed_ui and isinstance(term, Stage1VelocityCommand):
                 from s10_locomotion.playback_ui import SpeedPanel
+
                 viewer = next(viz for viz in env.unwrapped.sim.visualizers if viz.cfg.visualizer_type == "newton_gl")
                 panel = SpeedPanel(term, capability_keyboard_limits, viewer, args.raw_commands)
                 panel.attach()
                 term.speed_panel = panel
-                print("Newton 뷰어 오른쪽의 S10 Keyboard Control 창에서 속도를 설정하세요. 학습 상한 제한은 기본 해제입니다.")
+                print(
+                    "Newton 뷰어 오른쪽의 S10 Keyboard Control 창에서 속도를 설정하세요. "
+                    "학습 상한 제한은 기본 해제입니다."
+                )
             obs = wrapped.get_observations()
             frame_robot(env.unwrapped)
             command_cfg = env_cfg.commands.base_velocity
-            if isinstance(
+            if isinstance(term, SensorControlCommand):
+                print(CONTROLS.split("기본 속도:")[0])
+                print(f"V{env_cfg.stage1_revision} 일반 키 범위: {sensor_keyboard_ranges(term)}")
+                print(
+                    f"Shift/UI 명령 범위: vx={command_cfg.ranges.lin_vel_x}, "
+                    f"vy={command_cfg.ranges.lin_vel_y}, yaw={command_cfg.ranges.ang_vel_z}"
+                )
+                print("정지·이동 명령은 즉시 적용합니다. Walk 결합 명령은 보행 작업 범위에 맞춰 축소합니다.")
+            elif isinstance(
                 env.unwrapped.command_manager.get_term("base_velocity"),
                 Stage1VelocityCommand,
             ):
@@ -420,8 +479,15 @@ def main(argv=None):
                 print("WASD: 카메라 이동. Space: 일시정지 / 재개. Esc: 종료.")
             else:
                 print(CONTROLS)
-            if isinstance(term, Stage1VelocityCommand) and (not args.no_control_plots or args.telemetry_output):
-                telemetry = ControlTelemetry(env.unwrapped, telemetry_output_path(args))
+            if isinstance(term, (Stage1VelocityCommand, SensorControlCommand)) and (
+                not args.no_control_plots or args.telemetry_output is not None
+            ):
+                if isinstance(term, SensorControlCommand):
+                    from s10_locomotion.sensor_diagnostics import SensorControlTelemetry
+
+                    telemetry = SensorControlTelemetry(env.unwrapped, args.telemetry_output)
+                else:
+                    telemetry = ControlTelemetry(env.unwrapped, args.telemetry_output)
                 if telemetry.output is not None:
                     import json
 
@@ -431,10 +497,15 @@ def main(argv=None):
                     (telemetry.output / "metadata.json").write_text(
                         json.dumps({"checkpoint": str(checkpoint), "task": args.task, "seed": env_cfg.seed}, indent=2)
                     )
-                    print(f"제어 기록 자동 저장: {telemetry.output}")
+                    print(f"제어 기록 저장 경로: {telemetry.output}")
                 if not args.no_control_plots:
                     telemetry.attach_live_plots()
-                    print(PLOT_HELP)
+                    print(
+                        "기본 표시 S10 Speed 패널에서 명령·실제 속도와 정지 상태를 확인하세요. "
+                        "실제 속도는 시뮬레이터 진단값이며 Actor 입력이 아닙니다. 상세는 Live Plots에 기록합니다."
+                        if isinstance(term, SensorControlCommand)
+                        else PLOT_HELP
+                    )
 
             def step():
                 nonlocal obs
@@ -447,6 +518,8 @@ def main(argv=None):
                 if telemetry is not None:
                     telemetry.end(dones)
                 policy.reset(dones)
+                if display is not None:
+                    display.update()
                 if panel is not None:
                     panel.show_command(term.command[0].detach().cpu().tolist())
 
@@ -459,5 +532,6 @@ def main(argv=None):
             if telemetry is not None:
                 telemetry.close()
                 if telemetry.output is not None:
-                    write_control_report(telemetry.output)
+                    if not isinstance(term, SensorControlCommand):
+                        write_control_report(telemetry.output)
                     print(f"제어 기록: {telemetry.output}")

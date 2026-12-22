@@ -72,10 +72,10 @@ TensorBoard `Curriculum/forward_speed/` 아래 `task_coverage`, `terrain_level_s
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v8.sh drive teacher
+bash scripts/legacy/train_stage1_v8.sh drive teacher
 ```
 
-실험 이름은 `s10_stage1_drive_v8_teacher`이고 Task는 `Research-S10-Stage1V8-Drive-Teacher`입니다. 보행은 `bash scripts/train_stage1_v8.sh walk teacher`입니다. 두 교사를 차례로 실행하려면 `both teacher`를 사용합니다. 기존 `train_stage1.sh`/`train_stage1_v7.sh`는 이전 버전용으로 유지합니다.
+실험 이름은 `s10_stage1_drive_v8_teacher`이고 Task는 `Research-S10-Stage1V8-Drive-Teacher`입니다. 보행은 `bash scripts/legacy/train_stage1_v8.sh walk teacher`입니다. 두 교사를 차례로 실행하려면 `both teacher`를 사용합니다. 기존 `train_stage1.sh`/`scripts/legacy/train_stage1_v7.sh`는 이전 버전용으로 유지합니다.
 
 교사 재생과 고정 완료 평가입니다. `/실제경로/teacher.pt`는 생성된 모델 파일로 바꿉니다. 재생에는 옆의 `params/env.yaml`도 필요합니다. 속도 그래프와 기록은 기존처럼 기본으로 켜집니다.
 
@@ -89,7 +89,7 @@ env -u PYTHONPATH uv run --locked python scripts/evaluate.py --task Research-S10
 교사 평가를 통과한 뒤 학생을 시작합니다. 같은 교사 파일의 SHA256을 gate 보고서와 대조합니다. 교사 optimizer·iteration·과제 배분 상태는 학생 초기화에 복사하지 않습니다.
 
 ```bash
-bash scripts/train_stage1_v8.sh drive student /실제경로/teacher.pt /home/noh/s10/s10_locomotion/results/eval_v8_drive_teacher_01/gate.json
+bash scripts/legacy/train_stage1_v8.sh drive student /실제경로/teacher.pt /home/noh/s10/s10_locomotion/results/eval_v8_drive_teacher_01/gate.json
 ```
 
 학생 Task는 `Research-S10-Stage1V8-Drive-Student`, 실험 이름은 `s10_stage1_drive_v8_student`입니다. 보행 학생은 `walk student`, 보행 교사 파일과 보행 gate 파일을 사용합니다. 서로 다른 교사가 필요하므로 `both student`는 지원하지 않습니다.
@@ -132,7 +132,7 @@ env -u PYTHONPATH uv run --locked tensorboard --logdir logs/rsl_rl --port 6006
 두 학생의 gate가 모두 통과하면 다음 명령으로 Stage1 완료를 확인합니다. 이후 작업은 Stage2 통합·주행/보행 전환입니다.
 
 ```bash
-env -u PYTHONPATH uv run --locked python scripts/check_stage1_v8_ready.py --drive results/eval_v8_drive_student_01/gate.json --walk results/eval_v8_walk_student_01/gate.json
+env -u PYTHONPATH uv run --locked python scripts/legacy/check_stage1_v8_ready.py --drive results/eval_v8_drive_student_01/gate.json --walk results/eval_v8_walk_student_01/gate.json
 ```
 
 ## 검증 기록

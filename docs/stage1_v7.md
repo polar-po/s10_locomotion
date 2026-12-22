@@ -47,10 +47,10 @@ Drive는 기구학 기본 바퀴 속도 + 정책 잔차, Walk는 기존 다리/�
 cd /home/noh/s10/s10_locomotion
 
 # 추정 속도: Drive가 정상 종료된 뒤 Walk를 독립적으로 새 학습
-bash scripts/train_stage1_v7.sh both estimated --seed 42 --run_name full5000_seed42
+bash scripts/legacy/train_stage1_v7.sh both estimated --seed 42 --run_name full5000_seed42
 
 # 실제 속도 입력 비교: 별도 새 실행
-bash scripts/train_stage1_v7.sh both oracle --seed 42 --run_name full5000_seed42
+bash scripts/legacy/train_stage1_v7.sh both oracle --seed 42 --run_name full5000_seed42
 ```
 
 스크립트 기본값은 환경 4096개, 5000 iteration입니다. `both` 대신 `drive`/`walk`로 한 종류만 실행할 수 있고 뒤에 CLI 인자를 전달할 수 있습니다. 5000은 첫 비교의 고정 학습 예산이며 수렴을 보장하는 숫자는 아닙니다.

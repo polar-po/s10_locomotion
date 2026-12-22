@@ -66,7 +66,7 @@ env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
 
 Walk는 Task를 `Research-S10-Stage1V7-Walk`, 체크포인트를
 `logs/rsl_rl/s10_stage1_walk_v7/2026-12-09_00-36-28_full5000_seed42/model_4999.pt`로 바꿉니다.
-**그래프를 켜거나 저장하기 위한 추가 인자는 필요하지 않습니다.** Stage1 키보드 Play를 시작하면
+**그래프는 기본으로 표시됩니다.** Stage1 키보드 Play를 시작하면
 왼쪽 상단 **S10 Speed**가 기본으로 펼쳐져 있습니다. 그래프는 위에서부터 vx, vy, wz,
 추정기 RMSE 네 개입니다. 최근 약 10초의 vx/vy는 `cmd`/`act`/`est`를 명령과 같은 수평 heading
 좌표계에서 비교합니다. 몸통 선속도 추정치를 로봇 자세로 world에 회전한 뒤 yaw를 제거합니다.
@@ -78,10 +78,9 @@ wz의 `est`는 N/A이며 자이로 측정이나 실제값을 추정기 출력으
 수직 world 속도의 0 기준선·실제 비교는 Live Plots의 `vz_world_mps`에 유지합니다.
 기존 몸통 좌표계의 실제/추정 선속도 비교는 Live Plots의 `vx_body_mps`/`vy_body_mps`/`vz_body_mps`와
 저장된 `estimation.png`에서 계속 확인할 수 있습니다.
-CSV·설정은 `results/play_control/실행시각/`에 자동 저장하고, 종료하면 PNG·요약을 생성합니다.
-정확한 경로는 시작할 때와 종료할 때 터미널에 출력합니다. 매 실행 새 경로를 사용합니다.
-`--telemetry-output 새경로`는 자동 경로를 바꾸고 싶을 때만 사용합니다.
-S10 추가 계측을 끄려면 `--no_control_plots`를 쓰고 저장 인자를 생략합니다.
+제어 로그를 저장하려면 `--telemetry-output 새경로`를 추가합니다. 지정한 폴더에 CSV·설정을 저장하고,
+이전 Stage1 정책은 Play 종료 시 PNG·요약도 생성합니다. 기본 Play는 화면 그래프만 표시합니다.
+`--no_control_plots`로 화면 그래프를 끈 상태에서도 저장 경로를 주면 기록할 수 있습니다.
 
 바퀴·토크·접촉 등 상세 그래프는 Newton 창의 **Live Plots**에서 해당 항목 왼쪽 `▶`를 누릅니다.
 `s10`이라는 별도 하위 메뉴는 없습니다. 이 상세 그래프의 숫자 범례는 다음과 같습니다.
@@ -155,7 +154,8 @@ env -u PYTHONPATH uv run --locked python -c 'import json; from s10_locomotion.tu
 cd /home/noh/s10/s10_locomotion
 env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
   --task Research-S10-Stage1V12-Drive-Teacher \
-  --checkpoint logs/rsl_rl/s10_stage1_drive_v12_teacher/2026-12-12_14-41-55/model_4999.pt
+  --checkpoint logs/rsl_rl/s10_stage1_drive_v12_teacher/2026-12-12_14-41-55/model_4999.pt \
+  --telemetry-output "results/play_control/$(date +%Y%m%d_%H%M%S)"
 ```
 
 평지에서 시작해 다음 순서로 대략 90초 기록합니다. 전후진은 Shift 없이 낮은 속도로 짧게 움직여
@@ -173,7 +173,7 @@ env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
 | 8 | Shift+O: 제자리 우회전 | 10초 |
 | 9 | 키를 놓고 정지 | 30초 |
 
-Esc로 종료하면 `results/play_control/<실행시각>/`에 자동 저장됩니다. 분석에는 폴더 경로만 알려주면 됩니다.
+Esc로 종료한 뒤 분석에는 `--telemetry-output`에 지정한 폴더 경로만 알려주면 됩니다.
 실제 명령·시간은 CSV로 확인하므로 손으로 정밀하게 시간을 맞출 필요는 없습니다.
 
 추가 기록과 단위:

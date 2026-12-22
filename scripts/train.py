@@ -8,8 +8,8 @@ from s10_locomotion.training import install_training_runner
 if __name__ == "__main__":
     import sys
 
-    from s10_locomotion.training import preflight_student_training
+    from s10_locomotion.training import preflight_student_training, v19_training_args
 
     preflight_student_training(sys.argv[1:])
     install_training_runner()
-    train()
+    train(v19_training_args(sys.argv[1:]))

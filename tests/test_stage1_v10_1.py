@@ -38,7 +38,10 @@ def test_compact_map_preserves_training_map_and_matches_v10(walking):
     configure_compact_terrain(compact)
     configure_compact_terrain(previous)
     generator = compact.scene.terrain.terrain_generator
-    assert generator.size == (16, 16)
+    # Playback-map change 65f82b0: six 4m cells in a 12x8m tile.
+    assert generator.size == (12, 8)
+    assert generator.sub_terrains["slope"].cell_size == 4.0
+    assert generator.sub_terrains["slope_inv"].cell_size == 4.0
     assert generator.to_dict() == previous.scene.terrain.terrain_generator.to_dict()
     assert original.scene.terrain.to_dict() == saved
     assert original.scene.terrain.terrain_generator.size == (64, 64)

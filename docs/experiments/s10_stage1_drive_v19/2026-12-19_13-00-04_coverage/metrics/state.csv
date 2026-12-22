@@ -1,0 +1,9 @@
+metric,last_iteration,last_value,tail_mean,tail_samples,nonfinite_samples,last_sample_count,sample_count_iteration
+State/Deceleration/fraction_of_stop,199,1.0,0.8524866165012441,93,0,,
+State/Deceleration/seconds,199,5.89999532699585,58.73484446780871,113,0,999.0,199
+State/Holding/fraction_of_stop,199,0.0,0.0010369842952137353,93,0,,
+State/Holding/seconds,199,0.0,0.04955752184037614,113,0,999.0,199
+State/Moving/fraction_of_observed,199,0.7047019600868225,0.6700673371420375,112,0,,
+State/Moving/seconds,199,14.080132484436035,119.81545773016668,113,0,999.0,199
+State/Recovery/fraction_of_stop,199,0.0,0.14650127251622497,93,0,,
+State/Recovery/seconds,199,0.0,7.062475989350175,113,0,999.0,199

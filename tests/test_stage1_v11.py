@@ -119,7 +119,8 @@ def test_registered_configuration_changes_only_stop_geometry_and_diagnostics(wal
         previous_algorithm["learning_rate"] = 0.001
         assert runner.algorithm.to_dict() == previous_algorithm
     configure_compact_terrain(cfg)
-    assert cfg.scene.terrain.terrain_generator.size == (16, 16)
+    # V11 uses the shared playback map changed in 65f82b0; training is unchanged.
+    assert cfg.scene.terrain.terrain_generator.size == (12, 8)
 
 
 @pytest.mark.parametrize("walking", (False, True))
@@ -320,7 +321,7 @@ def test_batch_script_starts_fresh_for_5000_iterations_and_stops_on_drive_failur
         "S10_WALK_CHECKPOINT": "/nonexistent/old_walk.pt",
         "S10_TEST_COMMANDS": str(recorded),
     }
-    command = ["bash", str(root / "scripts/train_stage1_v11.sh"), "both", "teacher"]
+    command = ["bash", str(root / "scripts/legacy/train_stage1_v11.sh"), "both", "teacher"]
     subprocess.run(command, env=environment, check=True)
     commands = [json.loads(line) for line in recorded.read_text().splitlines()]
     assert len(commands) == 2

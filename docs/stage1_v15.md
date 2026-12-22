@@ -225,7 +225,7 @@ v13/v14도 `--quality-benchmark`로 같은 축별 기준의 별도 요약을 생
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v15.sh both
+bash scripts/legacy/train_stage1_v15.sh both
 ```
 
 기본 Drive→Walk 각각 4096환경·5000회 새 학습이다. `both` 대신 `drive`/`walk`를 지정할 수 있다.
@@ -235,7 +235,7 @@ bash scripts/train_stage1_v15.sh both
 기본 학습과 같은 seed/횟수/환경 수를 사용하며, 실행 폴더를 구분하고 모델을 이어 쓰지 않는다.
 
 ```bash
-bash scripts/train_stage1_v15.sh drive \
+bash scripts/legacy/train_stage1_v15.sh drive \
   env.rewards.support_width.params.inner_turn_gain=0.0 \
   agent.experiment_name=s10_stage1_drive_v15_turn_relaxed
 ```
@@ -244,7 +244,7 @@ bash scripts/train_stage1_v15.sh drive \
 같은 v15 resume 예시(실제 checkpoint 경로 사용):
 
 ```bash
-bash scripts/train_stage1_v15.sh drive \
+bash scripts/legacy/train_stage1_v15.sh drive \
   --checkpoint /절대경로/model_3700.pt \
   --resume_optimizer_state --max_iterations 1299
 ```
@@ -273,7 +273,7 @@ seed 집합과 반복 수를 맞추고 raw trace/영상은 Git에 올리지 않�
 같은 v15 관측 구조에서 clock만 v14 방식으로 비교할 때:
 
 ```bash
-bash scripts/train_stage1_v15.sh walk env.commands.base_velocity.gait_scheduler_enabled=False
+bash scripts/legacy/train_stage1_v15.sh walk env.commands.base_velocity.gait_scheduler_enabled=False
 ```
 
 이 경우 v14 주파수 보간과 Duty 0.6을 사용한다. 다른 v15 개선은 유지하며 설정이 다른 실행 간 resume은 금지한다.
@@ -302,7 +302,7 @@ CPU 계약·수식·가상 센서/reward manager·합성 PPO minibatch·새 합�
 - 마지막 요철 clearance 보완과 추가 검사 후 영향 범위 재검사:
   `tests/test_stage1_v15.py tests/test_evaluation.py tests/test_keyboard_playback.py`:
   **53 passed, 0 failed**. 이 중 최종 v15 검사는 **32개**다.
-- 변경/추가 Python 파일 Ruff, `bash -n scripts/train_stage1_v15.sh`, `git diff --check` 통과.
+- 변경/추가 Python 파일 Ruff, `bash -n scripts/legacy/train_stage1_v15.sh`, `git diff --check` 통과.
 - 전체 CPU 실행에는 56개 경고, 마지막 영향 범위 실행에는 37개 경고가 있었다.
   통과 수치를 경고/버그 없음 또는 학습 성능 확인으로 해석하지 않는다.
 - 물리 rollout, 실제 학습, 저장된 기존 정책 추론, 고정 benchmark의 물리 실행은 **미실행**.
@@ -317,5 +317,5 @@ v14 완료 결과 검토 후 보완 검증(2026-12-14):
 - 새 합성 checkpoint의 정상 resume과 바퀴 비용/회전 규제가 다른 resume 거부 검사 통과.
 - 최종 v15 CPU 검사 **37 passed**, 관련 v7~v15·평가·계측·키보드·학습 로그·보고서
   전체 CPU 검사 **361 passed, 0 failed, 56 warnings**.
-- 변경 Python Ruff, `bash -n scripts/train_stage1_v15.sh`, `git diff --check` 통과.
+- 변경 Python Ruff, `bash -n scripts/legacy/train_stage1_v15.sh`, `git diff --check` 통과.
 - 실제 학습·물리·기존 checkpoint 추론·운동 성능 검증은 계속 **미실행**.

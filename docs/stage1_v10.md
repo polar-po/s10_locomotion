@@ -106,7 +106,7 @@ s10_view training_terrain  # 로봇 없이 전체 학습 지형만
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v10.sh drive teacher
+bash scripts/legacy/train_stage1_v10.sh drive teacher
 # 또는 walk teacher / both teacher
 ```
 
@@ -118,7 +118,7 @@ env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
 env -u PYTHONPATH uv run --locked python scripts/evaluate.py \
   --task Research-S10-Stage1V10-Drive-Teacher --checkpoint /실제경로/model.pt \
   --stage1-gate --output results/eval_v10_drive_teacher_01
-bash scripts/train_stage1_v10.sh drive student /실제경로/teacher.pt /실제경로/gate.json
+bash scripts/legacy/train_stage1_v10.sh drive student /실제경로/teacher.pt /실제경로/gate.json
 ```
 
 v10 gate는 별도 schema·버전으로 같은 v10 교사 파일의 PASS만 학생 초기화에 허용합니다. 고정 명령/지형 표는 v9와 같고 지지 판정에는 위의 adaptive_stop_1을 사용합니다. **중간 명령 전환의 별도 고정 완료 평가는 추가하지 않았으므로 gate PASS를 세 번 전환의 검증으로 해석하면 안 됩니다.** 전환 성적은 학습 커리큘럼의 별도 지표에서 확인합니다.

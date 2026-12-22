@@ -1,0 +1,10 @@
+metric,last_iteration,last_value,tail_mean,tail_samples,nonfinite_samples,last_sample_count,sample_count_iteration
+Overview/Actuation/torque_clipped_fraction,999,0.0,4.155685338784634e-06,287,0,,
+Overview/Actuation/torque_static_limit_peak_fraction,999,0.4336708188056946,0.6087513321991166,287,0,,
+Overview/Failure/terminated_fraction,999,0.0,0.11326997427477498,287,0,,
+Overview/Posture/tilt_peak_deg,999,7.854264259338379,18.701584244438994,287,0,999.0,999
+Overview/Stop/holding_speed_mps,994,0.04371528699994087,0.06440982797547527,69,0,9.0,994
+Overview/Stop/segment_final_displacement_m,999,0.06977918744087219,0.22930174078068338,283,0,1.0,999
+Overview/Tracking/vx_rmse_mps,999,0.2280157059431076,0.4527047179016294,287,0,605.0,999
+Overview/Tracking/yaw_rmse_radps,999,0.3756087124347687,0.3797514295847989,287,0,605.0,999
+Overview/Transition/recovery_per_stop_minute,999,0.0,1.0409584306834037,285,0,,

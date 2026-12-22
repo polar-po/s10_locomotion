@@ -29,7 +29,7 @@ uv run --locked python scripts/plot_evaluation.py results/research_v5_walk resul
 uv run --locked python scripts/plot_training.py --run logs/rsl_rl/s10_stage1_walk_v15/2026-12-15_03-12-59 --checkpoint logs/rsl_rl/s10_stage1_walk_v15/2026-12-15_03-12-59/model_4999.pt --output results/training_v15_walk
 
 # V16 fresh training only after CPU and local simulation smoke checks
-bash scripts/train_stage1_v16.sh both
+bash scripts/legacy/train_stage1_v16.sh both
 # Evaluate a future V16 checkpoint using --task Research-S10-Stage1V16-Drive or -Walk.
 ```
 

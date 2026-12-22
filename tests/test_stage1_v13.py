@@ -403,7 +403,7 @@ def test_script_only_dispatches_5000_each_and_stops_on_failure(tmp_path):
     )
     fake.chmod(0o755)
     environ = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "S10_TEST_COMMANDS": str(recorded)}
-    script = Path(__file__).resolve().parents[1] / "scripts/train_stage1_v13.sh"
+    script = Path(__file__).resolve().parents[1] / "scripts/legacy/train_stage1_v13.sh"
     result = subprocess.run(["bash", str(script), "both", "teacher"], env=environ, capture_output=True)
     assert result.returncode == 0
     lines = [json.loads(line) for line in recorded.read_text().splitlines()]

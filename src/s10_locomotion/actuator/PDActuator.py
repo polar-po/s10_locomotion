@@ -120,14 +120,15 @@ class RandomPDActuator(DelayedPDActuator):
             return experiment.compute(self, control_action, joint_pos, joint_vel)
         return self._compute_pd(control_action, joint_pos, joint_vel)
 
+    def _delayed_position(self, target):
+        return self.positions_delay_buffer.compute(target)
+
     def _compute_pd(self, control_action, joint_pos, joint_vel):
         # Opt-in evaluation hook: no copies or logging during normal training/play.
         diagnostic = getattr(self, "diagnostic_callback", None)
         target_before_delay = control_action.joint_velocities.clone() if diagnostic is not None else None
         # Apply delay to control commands
-        control_action.joint_positions = self.positions_delay_buffer.compute(
-            control_action.joint_positions
-        )
+        control_action.joint_positions = self._delayed_position(control_action.joint_positions)
         control_action.joint_velocities = self.velocities_delay_buffer.compute(
             control_action.joint_velocities
         )

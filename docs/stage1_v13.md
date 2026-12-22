@@ -115,7 +115,7 @@ Drive에 clock을 새로 추가하지 않습니다. 기존 대칭 증강과 v12 
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v13.sh both teacher
+bash scripts/legacy/train_stage1_v13.sh both teacher
 ```
 
 주행 5000회가 정상 종료되면 보행 5000회를 시작합니다. 실패하면 다음 학습을 시작하지 않습니다.

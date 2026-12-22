@@ -438,7 +438,7 @@ def test_batch_command_is_5000_each_fresh_and_stops_after_error(tmp_path):
         "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
         "S10_TEST_COMMANDS": str(recorded),
     }
-    command = ["bash", str(root / "scripts/train_stage1_v12.sh"), "both", "teacher"]
+    command = ["bash", str(root / "scripts/legacy/train_stage1_v12.sh"), "both", "teacher"]
     subprocess.run(command, env=environment, check=True)
     rows = [json.loads(s) for s in recorded.read_text().splitlines()]
     for row, mode in zip(rows, ("Drive", "Walk"), strict=True):

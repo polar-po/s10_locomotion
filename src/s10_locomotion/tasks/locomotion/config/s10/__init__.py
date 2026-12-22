@@ -5,7 +5,72 @@ import gymnasium as gym
 
 from . import agents
 
+gym.register(
+    id="Research-S10-Stage1V22-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v22:S10Stage1DriveV22EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v22:S10Stage1DriveV22PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V21-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v21:S10Stage1DriveV21EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v21:S10Stage1DriveV21PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V20-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v20:S10Stage1DriveV20EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v20:S10Stage1DriveV20PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V19-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v19:S10Stage1DriveV19EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v19:S10Stage1DriveV19PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V18-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v18:S10Stage1DriveV18EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v18:S10Stage1DriveV18PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
 for mode, config_name in (("Drive", "S10Stage1Drive"), ("Walk", "S10Stage1Walk")):
+    gym.register(
+        id=f"Research-S10-Stage1V17-{mode}",
+        entry_point="isaaclab.envs:ManagerBasedRLEnv",
+        disable_env_checker=True,
+        kwargs={
+            "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v17:{config_name}V17EnvCfg",
+            "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v17:{config_name}V17PPORunnerCfg",
+            "default_agent": "rsl_rl",
+        },
+    )
     gym.register(
         id=f"Research-S10-Stage1V16-{mode}",
         entry_point="isaaclab.envs:ManagerBasedRLEnv",

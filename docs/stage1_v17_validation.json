@@ -1,0 +1,191 @@
+{
+  "verified_date_kst": "2026-12-17",
+  "base_commit": "bdf958f44ffffd5f288975a58c75d4d2c841342b",
+  "scope": "CPU/config/synthetic logic only; no physics, trained-policy inference, or training",
+  "full_suite": {
+    "tests": 629,
+    "passed": 629,
+    "failures": 0,
+    "errors": 0,
+    "new_v17_tests": 28,
+    "duration_s": 67.274,
+    "command": "env -u PYTHONPATH OMP_NUM_THREADS=1 .venv/bin/python -m pytest tests -q"
+  },
+  "historical_task_config_hashes_verified": 42,
+  "static_checks": {
+    "ruff_changed_runtime_and_new_tests": "passed",
+    "shell_syntax": "passed",
+    "git_diff_check": "passed"
+  },
+  "cli_preflight": {
+    "paths": 8,
+    "variants": [
+      "A",
+      "B",
+      "C"
+    ],
+    "modes": [
+      "Drive",
+      "Walk"
+    ],
+    "launch": "intercepted before simulator creation",
+    "metadata": "verified"
+  },
+  "legacy_test_correction": {
+    "initial_failures": 6,
+    "reproduced_using_head_function": true,
+    "intended_map_change_commit": "65f82b0",
+    "old_test_expectation_m": [
+      16,
+      16
+    ],
+    "existing_runtime_map_m": [
+      12,
+      8
+    ],
+    "runtime_terrain_changed": false
+  },
+  "synthetic_summary": "body vx/vy/yaw RMSE and units verified",
+  "not_executed": [
+    "physics/control stability",
+    "existing policy inference",
+    "short training",
+    "5000-iteration training"
+  ],
+  "holding_rule_update": {
+    "verified_date_kst": "2026-12-17",
+    "transition_rule": "posture_no_wheel_exit",
+    "scope": "CPU/config/synthetic verification; existing user-run physics results reviewed read-only",
+    "full_suite": {
+      "passed": 698,
+      "failures": 0,
+      "errors": 0,
+      "duration_s": 74.79,
+      "command": "env -u PYTHONPATH OMP_NUM_THREADS=1 .venv/bin/python -m pytest tests -q"
+    },
+    "focused_suite_passed": 97,
+    "historical_task_config_hashes_verified": 42,
+    "static_checks": "ruff, bash syntax, git diff --check passed",
+    "checkpoint_contract": "Rule is saved; missing legacy rule means original only; no automatic migration to new default",
+    "training_defaults_each": 5000,
+    "not_executed_by_agent": [
+      "physical simulation",
+      "existing trained-policy inference",
+      "environment training"
+    ],
+    "source_sha256": {
+      "src/s10_locomotion/wheel_control.py": "6de6a9464beffd983e5c1f01bbf73433e609995314f2cf3a135dcaa5ad30a838",
+      "src/s10_locomotion/tasks/locomotion/config/s10/stage1/env_cfg_v17.py": "27458fdd00c475926b5f29696e80ab9ba355ebd52b042badb8bcab367a9ecad7",
+      "src/s10_locomotion/tasks/locomotion/config/s10/stage1/sensor_control.py": "a15630ba534382507fd24cf8d7810f4acbb9e88f7923e878995aa9fa602cde5f",
+      "src/s10_locomotion/baseline_runner.py": "d7121ea0ab4961128c4002d7b21e5b74ecf2095ed545e8b03b933f034bb86f5d",
+      "src/s10_locomotion/wheel_benchmark.py": "29da4fb4aa2410f23eb979d07d5a0ac8329895e67b951ff64b47ab9d0810d51d",
+      "src/s10_locomotion/sensor_evaluation.py": "81b1f1f766047d187134da934bfd0f15b71b65c0b3ad851c8415cc19b775d871",
+      "tests/test_wheel_transition_rules.py": "b5f02bb69c21d78d0d22b9b85f22a8d0c8f8e849c56897e956b6a7ce7342f380"
+    }
+  },
+  "initial_source_sha256_note": "The top-level source_sha256 below records initial V17 implementation; current Holding update hashes are in holding_rule_update.",
+  "source_sha256": {
+    "src/s10_locomotion/wheel_control.py": "a262676fdc98619d5b9026d18ee53c7264750ebfc05fd6b183d25eb3904cd78c",
+    "src/s10_locomotion/baseline_runner.py": "573df41b03e76b8e1851fe5e4d375b0d15f3c3c34b92b695b6580e0537a228f4",
+    "src/s10_locomotion/sensor_diagnostics.py": "c2bcc877d0bce331e3e1b9f020d087e9f04448f950c6e75bbbab0e6053651ac3",
+    "src/s10_locomotion/sensor_evaluation.py": "cc553d0a8a990e8882bf39d6ec812d317b15dc709e8f3280eb64ff2c1a2bac25",
+    "src/s10_locomotion/playback.py": "b9f4318224eb1fe624f3e6e909cb39d1b27e542f00015f9f5186bebfe2dc5db8",
+    "src/s10_locomotion/playback_ui.py": "2036e8b15c8d7f9c719ad5085b8f5532e9cb69c56346fec5540657641e257d83",
+    "src/s10_locomotion/training.py": "50546aff64182e8ee11262bbd05bfa58aed103f6e745711dafa26535644dfb18",
+    "src/s10_locomotion/tasks/locomotion/config/s10/__init__.py": "0410a80b4ed166f1d2a5fa94894c97e309241f5358a99f2e69afb0d0f340507c",
+    "src/s10_locomotion/tasks/locomotion/config/s10/stage1/env_cfg_v17.py": "6162d1e319ae42d3e1f92bec658a97c095b81d349f408f3d5c90b1fe0a22bab5",
+    "src/s10_locomotion/tasks/locomotion/config/s10/stage1/rewards_v17.py": "39ccfc4591153bcf3af5ba4fd43d662799963541435fe9ad788457a3eceb25f5",
+    "src/s10_locomotion/tasks/locomotion/config/s10/stage1/sensor_control.py": "b048a5332ea6cf9404855f9ba46ccb7304d5bad90b7e490d69e96254de203f39",
+    "scripts/check_sensor_control.py": "a678ddecb18a90c583e74775f224f3a436f4b7dad1fdf1fc1dcbc2f160234e9a",
+    "scripts/train_stage1_v17.sh": "8324041ba51e456aa537f147546e08f0be1e80c338e902c64ca8b47f929c79a3",
+    "tests/test_stage1_v17.py": "dc7084bab80106ef82c7616e0805125de62ab65b1e6ac87f55f68aafe60803c3",
+    "tests/test_stage1_v10_1.py": "ef116460a0a39d8bd0f4702aa8dbba9ce04ba26c87db4ef4fa3c89391de82412",
+    "tests/test_stage1_v11.py": "8b59331b2f5cf88626110a06873618567ac62bfd776cc2f10e26d249f6b8c230"
+  },
+  "passive_metrics_update": {
+    "verified_date_kst": "2026-12-17",
+    "scope": "CPU/synthetic metrics and logging only; no physical simulation or environment training",
+    "full_regression_before_final_reset_export_filter": {
+      "passed": 718,
+      "failures": 0,
+      "errors": 0,
+      "duration_s": 76.87,
+      "command": "env -u PYTHONPATH OMP_NUM_THREADS=1 .venv/bin/python -m pytest tests -q"
+    },
+    "final_focused_suite": {
+      "passed": 126,
+      "failures": 0,
+      "errors": 0,
+      "duration_s": 11.11,
+      "command": "env -u PYTHONPATH OMP_NUM_THREADS=1 .venv/bin/python -m pytest tests/test_sensor_metrics.py tests/test_stage1_v17.py tests/test_wheel_transition_rules.py tests/test_wheel_benchmark.py tests/test_experiment_reports.py -q"
+    },
+    "historical_task_config_hashes_verified": 42,
+    "static_checks": "ruff check, ruff format --check, git diff --check passed",
+    "control_contract": "unchanged; diagnostics do not enter rewards, observations, command curriculum, or controller",
+    "not_executed": [
+      "physical simulation",
+      "trained-policy inference",
+      "environment training",
+      "GPU runtime profiling"
+    ],
+    "source_sha256": {
+      "src/s10_locomotion/sensor_metrics.py": "2921f99f940efbe16637dd41b00520089bb350d4e5e414be3c9c29b39ea70930",
+      "src/s10_locomotion/sensor_measurements.py": "d706cff83dda36590c96b97c10b9a5ed53113f747184e6a68f9002f5565c17f4",
+      "src/s10_locomotion/sensor_metric_analysis.py": "fb89da6c254cea739e7b105e9cedc127aa632732ea6b1bfeb4a8a1de6d871718",
+      "src/s10_locomotion/sensor_diagnostics.py": "e23f741fb7556fc457fb7306222f7343420ddea586aec9967f5fa235fc0f8c94",
+      "src/s10_locomotion/sensor_evaluation.py": "df03d31711f4412e14106ab7d63327a5bc87823dd0577dba0ec5ef18f2d2bad4",
+      "src/s10_locomotion/baseline_runner.py": "911e2a96a49291e18afa02f708d24eaf7e2fc4bdb1d38945f1ad39196b40cc00",
+      "src/s10_locomotion/experiment_reports.py": "0a1c8185826fb6d68bd53d70c58a282e96c39769e512253cce199b5f220eb32d",
+      "src/s10_locomotion/tasks/locomotion/config/s10/stage1/sensor_control.py": "c450b0ac14481a5ab74d29f1274ea4fe16d0cc2fb757dd56c21f3e76b3979b8d",
+      "scripts/export_sensor_metrics.py": "f045bf30527f1243a58ff8788c590386be4d0684335e19493badefb34741a5a6",
+      "tests/test_sensor_metrics.py": "30ff0d936e80479d69a140c52e1547196c5b12724c0b0f3042db7870eeb63ce9"
+    }
+  },
+  "playback_ui_terrain_update": {
+    "verified_date_kst": "2026-12-17",
+    "scope": "CPU/synthetic playback UI data and terrain meshes; no physical simulation or trained-policy inference",
+    "full_suite": {
+      "passed": 726,
+      "failures": 0,
+      "errors": 0,
+      "duration_s": 78.93,
+      "command": "env -u PYTHONPATH OMP_NUM_THREADS=1 .venv/bin/python -m pytest tests -q"
+    },
+    "focused_suite_passed": 71,
+    "static_checks": "ruff check changed runtime/new tests, ruff format --check new/rewritten modules, git diff --check passed",
+    "control_contract": "Drive/Walk unchanged; training configurations preserved; past playback maps preserved",
+    "preview_map": {
+      "tile_m": [
+        8,
+        8
+      ],
+      "rows": 4,
+      "cols": 5,
+      "difficulty_levels": [
+        0,
+        0.3333333333333333,
+        0.6666666666666666,
+        1
+      ],
+      "terrain_types": [
+        "flat",
+        "low_rough",
+        "waves",
+        "slope",
+        "slope_inv"
+      ]
+    },
+    "not_executed": [
+      "visual GUI rendering",
+      "physical simulation",
+      "trained-policy inference",
+      "training"
+    ],
+    "source_sha256": {
+      "src/s10_locomotion/sensor_diagnostics.py": "cee0c28fbd714db251be759de7bfc6fd0de576e2df91c681d3313c8a7ee7eb28",
+      "src/s10_locomotion/playback_terrain.py": "36f308c89efd7317d9c3cd0da9e1b57633ed81eca72816563d398784b1f0a426",
+      "src/s10_locomotion/playback.py": "f0e2e52d46b34fcab5f7cb064b4ac0240dbccc528e0664243ecd783347042c69",
+      "tests/test_sensor_playback.py": "09087d4b74f175245076334093f72d59da7795ae39cd6fe92f6b3bcc5fdb1681"
+    }
+  }
+}

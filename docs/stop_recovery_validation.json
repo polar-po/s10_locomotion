@@ -1,0 +1,45 @@
+{
+  "date": "2026-12-17",
+  "scope": "CPU/config/synthetic tests only; no physical simulation, trained-policy inference, or training",
+  "full_suite": {
+    "passed": 746,
+    "failed": 0,
+    "errors": 0,
+    "duration_s": 77.83,
+    "command": "env -u PYTHONPATH OMP_NUM_THREADS=1 .venv/bin/python -m pytest tests -q"
+  },
+  "new_tests": 20,
+  "static_checks": "ruff check, ruff format --check, git diff --check passed",
+  "checkpoint_preflight": {
+    "path": "logs/rsl_rl/s10_stage1_drive_v17/2026-12-17_15-43-57/model_4999.pt",
+    "validation": "CPU metadata/control-contract match; Actor not executed"
+  },
+  "protocol_plan": {
+    "version": "s10_stop_recovery_1",
+    "cases": 480,
+    "batches": 31,
+    "policy_dt": 0.02,
+    "physics_dt": 0.005
+  },
+  "preserved": [
+    "training configuration",
+    "rewards",
+    "actor inputs",
+    "PPO",
+    "stop/recovery controller",
+    "actuator gains",
+    "existing checkpoints and results"
+  ],
+  "not_validated": [
+    "actual policy stopping/recovery performance",
+    "GPU memory and elapsed time",
+    "physical stability on generated terrain"
+  ],
+  "source_sha256": {
+    "scripts/evaluate_stop_recovery.py": "865c9aac9faef91a6c155f3e0edfe691d3be4cfd22db881d37a0387ec2f8f488",
+    "src/s10_locomotion/stop_recovery_cases.py": "d06cb589bc7435288b4ed4795e70763822d2d260072366e76bb9e96797f3cee9",
+    "src/s10_locomotion/stop_recovery_analysis.py": "39a79641abc35284de0fbd7c1ea9c38b10a54a99c8d22464ea0d2e1c762f37c3",
+    "src/s10_locomotion/stop_recovery_evaluation.py": "d53183ca81de02cba69c80f5b0aae3a96969efd032126b00e8382de8726321a9",
+    "tests/test_stop_recovery_evaluation.py": "4360c3e65ef4afb15457e10e725d3a88c5cf8280255c844405d88ec4debe8b57"
+  }
+}

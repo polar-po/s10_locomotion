@@ -88,8 +88,8 @@ nominal 평가는 물성·모터 랜덤화, 관측 노이즈, 밀침을 끕니�
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v9.sh drive teacher
-bash scripts/train_stage1_v9.sh walk teacher
+bash scripts/legacy/train_stage1_v9.sh drive teacher
+bash scripts/legacy/train_stage1_v9.sh walk teacher
 ```
 
 각각 4096환경·5000 iteration입니다. `both teacher`는 두 교사를 순서대로 실행합니다. 로그·체크포인트는 새로운 v9 실행 폴더에 생성합니다.
@@ -102,7 +102,7 @@ env -u PYTHONPATH uv run --locked python scripts/evaluate.py --task Research-S10
 같은 교사 체크포인트의 v9 gate가 PASS한 뒤 학생을 시작합니다. Drive/Walk는 서로 다른 교사를 사용합니다.
 
 ```bash
-bash scripts/train_stage1_v9.sh drive student /실제경로/teacher.pt /실제경로/gate.json
+bash scripts/legacy/train_stage1_v9.sh drive student /실제경로/teacher.pt /실제경로/gate.json
 ```
 
 학생도 `--stage1-gate`로 별도 평가합니다. resume은 같은 v9 역할·주행/보행·과제/지형 설정·병렬 환경 수를 요구합니다. 학생 초기화에는 교사의 optimizer·iteration·curriculum을 복사하지 않습니다. 학생은 낮은 난도에서 자신의 수행 성적으로 승급합니다.

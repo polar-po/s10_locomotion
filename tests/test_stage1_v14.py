@@ -439,7 +439,7 @@ def test_train_script_dispatches_both_without_running_training(tmp_path):
     executable.chmod(0o755)
     env = os.environ | {"PATH": f"{tmp_path}:{os.environ['PATH']}", "ARG_LOG": str(log)}
     result = subprocess.run(
-        ["bash", "scripts/train_stage1_v14.sh", "both", "--max_iterations", "7"],
+        ["bash", "scripts/legacy/train_stage1_v14.sh", "both", "--max_iterations", "7"],
         cwd=root,
         env=env,
         capture_output=True,
@@ -453,6 +453,6 @@ def test_train_script_dispatches_both_without_running_training(tmp_path):
         assert arguments[-2:] == ["--max_iterations", "7"]
         assert "--checkpoint" not in arguments
     rejected = subprocess.run(
-        ["bash", "scripts/train_stage1_v14.sh", "both", "teacher"], cwd=root, env=env, capture_output=True, text=True
+        ["bash", "scripts/legacy/train_stage1_v14.sh", "both", "teacher"], cwd=root, env=env, capture_output=True, text=True
     )
     assert rejected.returncode == 2 and len(log.read_text().splitlines()) == 2

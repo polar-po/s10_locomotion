@@ -116,7 +116,10 @@ def restore_progress(env, state):
                 or transition.dtype != torch.long
                 or (transition < 0).any()
                 or (transition > speed).any()
-                or (env.cfg.stage1_revision in (12, 13, 14, 15, 16) and (transition > term.cfg.transitions["stages"]).any())
+                or (
+                    env.cfg.stage1_revision in (12, 13, 14, 15, 16)
+                    and (transition > term.cfg.transitions["stages"]).any()
+                )
             ):
                 raise ValueError("명령 종류별 v10 전환 난도 정보가 잘못되었습니다.")
             if hasattr(term, "sampler") and hasattr(term.sampler, "transition_stage"):
@@ -282,6 +285,16 @@ def _initialize_posture_teacher(runner, checkpoint, *, target_revision, source_r
 def create_training_runner(env, agent_cfg, log_dir=None):
     from isaaclab_rl.rsl_rl import create_rsl_rl_runner
 
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22):
+        from s10_locomotion.baseline_runner import SensorHistoryRunner
+
+        source = getattr(agent_cfg, "initial_v19_checkpoint", None)
+        if source and agent_cfg.resume:
+            raise ValueError("Choose V19 checkpoint initialization or resume.")
+        runner = SensorHistoryRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
+        if source:
+            runner.initialize_v19(source)
+        return runner
     if getattr(env.unwrapped.cfg, "stage1_revision", None) in (14, 15, 16):
         if getattr(agent_cfg, "finetune_checkpoint", None) or getattr(agent_cfg, "actor_initial_checkpoint", None):
             raise ValueError("v14/v15는 새 추정 Actor로 처음부터 학습합니다. 이전 모델 초기화를 제거하세요.")
@@ -292,7 +305,9 @@ def create_training_runner(env, agent_cfg, log_dir=None):
         configure_training_console(runner.logger, revision=env.unwrapped.cfg.stage1_revision)
         return runner
     if getattr(env.unwrapped.cfg, "stage1_revision", None) in (8, 9, 10, 101, 11, 12, 13, 14, 15, 16):
-        if env.unwrapped.cfg.stage1_revision in (12, 13, 14, 15, 16) and getattr(agent_cfg, "finetune_checkpoint", None):
+        if env.unwrapped.cfg.stage1_revision in (12, 13, 14, 15, 16) and getattr(
+            agent_cfg, "finetune_checkpoint", None
+        ):
             raise ValueError(
                 f"v{env.unwrapped.cfg.stage1_revision}는 처음부터 학습합니다. "
                 "이전 버전 finetune_checkpoint를 제거하세요."
@@ -370,6 +385,10 @@ class S10PlaybackRunner(OnPolicyRunner):
 def create_playback_runner(env, agent_cfg, log_dir=None):
     from isaaclab_rl.rsl_rl import create_rsl_rl_runner
 
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22):
+        from s10_locomotion.baseline_runner import SensorHistoryPlaybackRunner
+
+        return SensorHistoryPlaybackRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     if getattr(env.unwrapped.cfg, "stage1_revision", None) in (8, 9, 10, 101, 11, 12, 13, 14, 15, 16):
         return V8PlaybackRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
     if getattr(env.unwrapped.cfg, "stage1_revision", None) == 7:
@@ -411,6 +430,55 @@ def validate_teacher_gate(checkpoint, gate_path, walking, revision=8):
     if report.get("checkpoint_sha256") != digest:
         raise ValueError("같은 체크포인트·주행/보행의 동일 버전 완료 평가를 통과한 gate.json이 필요합니다.")
     return {"checkpoint_sha256": digest, "gate": str(Path(gate_path).expanduser().resolve())}
+
+
+def v19_training_args(argv):
+    """Resolve training-only defaults before Isaac Lab writes the actual Hydra configs."""
+    import argparse
+
+    from s10_locomotion.baseline_runner import V19_DECELERATION_SCALE, V19_TRANSFER_LR
+
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--task")
+    parser.add_argument("--checkpoint")
+    parser.add_argument("--resume_optimizer_state", action=argparse.BooleanOptionalAction, default=True)
+    args, extra = parser.parse_known_args(argv)
+    result = list(argv)
+    if (
+        args.task
+        not in (
+            "Research-S10-Stage1V19-Drive",
+            "Research-S10-Stage1V20-Drive",
+            "Research-S10-Stage1V21-Drive",
+            "Research-S10-Stage1V22-Drive",
+        )
+        or "--help" in argv
+    ):
+        return result
+    overrides = dict(item.split("=", 1) for item in extra if "=" in item)
+    source = overrides.get("agent.initial_v19_checkpoint") not in (None, "", "null")
+    if args.task in ("Research-S10-Stage1V20-Drive", "Research-S10-Stage1V21-Drive", "Research-S10-Stage1V22-Drive"):
+        version = args.task.split("Stage1")[-1].split("-")[0]
+        if source:
+            raise ValueError(f"{version} requires a fresh policy or a matching {version} resume checkpoint.")
+        if overrides.get("env.balanced_training", "true").lower() != "true":
+            raise ValueError(f"{version} training requires the balanced stop scenarios.")
+    if source and (args.checkpoint or overrides.get("agent.resume", "").lower() == "true"):
+        raise ValueError("Choose agent.initial_v19_checkpoint or --checkpoint, never both.")
+    if args.checkpoint and args.resume_optimizer_state and "agent.algorithm.learning_rate" in overrides:
+        raise ValueError("Resume restores the optimizer LR. Omit the LR override or pass --no-resume_optimizer_state.")
+    if "env.balanced_training" not in overrides:
+        result.append("env.balanced_training=true")
+    if (
+        overrides.get("env.balanced_training", "true").lower() == "true"
+        and "env.deceleration_noise_scale" not in overrides
+    ):
+        result.append(f"env.deceleration_noise_scale={V19_DECELERATION_SCALE}")
+    if (
+        source or (args.checkpoint and not args.resume_optimizer_state)
+    ) and "agent.algorithm.learning_rate" not in overrides:
+        result.append(f"agent.algorithm.learning_rate={V19_TRANSFER_LR:.8f}")
+    return result
 
 
 def preflight_student_training(argv):

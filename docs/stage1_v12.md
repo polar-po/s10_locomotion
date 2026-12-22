@@ -113,7 +113,7 @@ Drive에는 보행 품질 조건을 실질적으로 적용하지 않습니다. �
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v12.sh both teacher
+bash scripts/legacy/train_stage1_v12.sh both teacher
 ```
 
 Drive 5000회 정상 종료 후 Walk 5000회를 시작합니다. 이 구현 작업에서 학습·재생·물리 평가는 실행하지 않습니다.

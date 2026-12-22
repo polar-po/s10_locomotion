@@ -1,0 +1,6 @@
+metric,last_iteration,last_value,tail_mean,tail_samples,nonfinite_samples,last_sample_count,sample_count_iteration
+Transition/action_delta_rms,4999,0.5489794015884399,0.531742694914341,500,0,6286.0,4999
+Transition/count,4999,9083.0,255.176,500,0,3485511.0,4999
+Transition/sampled_applied_wheel_torque_jump_peak_nm,4999,5.080812454223633,3.1936123315095903,500,0,6286.0,4999
+Transition/unclipped_torque_target_jump_peak_nm,4999,5.9989166259765625,3.92273206114769,500,0,6286.0,4999
+Transition/wheel_target_jump_peak_rad,4999,0.5998916625976562,0.3922732057571411,500,0,6286.0,4999

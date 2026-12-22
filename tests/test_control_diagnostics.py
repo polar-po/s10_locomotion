@@ -15,7 +15,6 @@ from isaaclab.utils.warp import ProxyArray
 
 from s10_locomotion.control_telemetry import ControlTelemetry, write_control_report
 from s10_locomotion.playback import parse_args as parse_playback_args
-from s10_locomotion.playback import telemetry_output_path
 from s10_locomotion.tasks.locomotion.config.s10.stage1.actions import wheel_velocity_reference
 from s10_locomotion.tasks.locomotion.config.s10.stage1.env_cfg_v6 import S10Stage1DriveV6EnvCfg
 from s10_locomotion.turn_diagnostic import (
@@ -320,23 +319,27 @@ def test_teacher_without_estimator_never_copies_truth_into_estimated_lines():
         assert math.isnan(recorder.values[column])
 
 
-def test_default_playback_needs_no_plot_or_recording_arguments(tmp_path):
+def test_default_playback_enables_speed_ui_and_plots_without_recording():
     args, _ = parse_playback_args(["--checkpoint", "/unused/model.pt"])
+    assert args.speed_ui is True
     assert args.no_control_plots is False
-    assert telemetry_output_path(args).parent.as_posix() == "results/play_control"
-    args, _ = parse_playback_args(["--checkpoint", "/unused/model.pt", "--no_control_plots"])
-    assert telemetry_output_path(args) is None
+    assert args.telemetry_output is None
+    *_, recorder = telemetry_fixture(args.telemetry_output)
+    assert recorder.output is None
+
+
+@pytest.mark.parametrize("plot_args", [[], ["--no_control_plots"]])
+def test_playback_records_to_an_explicit_path_independently_of_plots(tmp_path, plot_args):
     explicit = tmp_path / "custom"
-    args, _ = parse_playback_args(
-        [
-            "--checkpoint",
-            "/unused/model.pt",
-            "--no_control_plots",
-            "--telemetry-output",
-            str(explicit),
-        ]
-    )
-    assert telemetry_output_path(args) == explicit
+    argv = ["--checkpoint", "/unused/model.pt", "--telemetry-output", str(explicit), *plot_args]
+    args, _ = parse_playback_args(argv)
+    assert args.no_control_plots is bool(plot_args)
+    *_, recorder = telemetry_fixture(args.telemetry_output)
+    recorder.close()
+    assert recorder.output == explicit
+    assert (explicit / "trace.csv").is_file()
+    with pytest.raises(SystemExit, match="2"):
+        parse_playback_args(argv)
 
 
 @pytest.mark.parametrize("visualizer", ("none", "newton_gl"))

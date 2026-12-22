@@ -1,0 +1,5 @@
+metric,last_iteration,last_value,tail_mean,tail_samples,nonfinite_samples,last_sample_count,sample_count_iteration
+Failure/nonfinite_physical_sample_count,197,0.0,0.0,19,0,999.0,197
+Failure/reset_count,197,1.0,54.526315789473685,19,0,1.0,197
+Failure/terminated_count,197,0.0,0.631578947368421,19,0,0.0,197
+Failure/timeout_count,197,1.0,53.89473684210526,19,0,1.0,197

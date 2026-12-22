@@ -1,17 +1,19 @@
 # S10 Locomotion
 
-최신 추가 구현은 **Stage1 v15: 오류 수정·축별 보상/평가·난도별 LP/제한 탐색·기구학 가변 Frequency/Duty**입니다.
-v14와 기존 결과는 보존합니다. 물리 성능은 아직 검증하지 않았습니다.
-[v15 설계·검증 범위·명령](docs/stage1_v15.md)을 확인하세요.
-사용자 실행: `bash scripts/train_stage1_v15.sh both` (주행→보행 각각 5000회, 새 학습).
+최신 주행 Task는 **Stage1 V22 Drive**입니다. [설계·V21 대조 평가·학습 명령](docs/stage1_v22.md)에 다리 고정 해제, 정지 부하, 잡음 분포, 회전 자세 변경을 정리했습니다. `bash scripts/train_stage1_v22.sh`로 5000회 새 학습을 시작합니다. 학습과 물리 성능은 별도 검증이 필요합니다.
 
-Deep Robotics S10의 모델·RandomPDActuator·관측·PPO를 기반으로 Isaac Lab 3.0/Newton에서 학습하는 독립 프로젝트입니다. 공유 Isaac Lab과 Go2 소스·환경은 변경하지 않습니다. 아래 v14 이하 설명은 이전 버전용입니다.
+**Stage1 V17**은 추정기 없는 5프레임 센서 Actor와 기본 PPO, 상대 위치 바퀴 제어, 명령 기준 정지를 사용합니다.
+Drive/Walk는 별도 Task이며 V16 이하의 코드·결과는 보존합니다. 새 바퀴 제어의 물리 안정성과 학습 성능은 아직 검증하지 않았습니다.
+[V17 설계·CPU 검증·물리 검사·실행 명령](docs/stage1_v17.md)을 확인하세요.
+V17 학습 명령은 `bash scripts/train_stage1_v17.sh both`입니다(주행→보행 각각 5000회, 새 학습). 먼저 문서의 새 제어 물리 검사 결과를 확인합니다.
+
+Deep Robotics S10의 모델·RandomPDActuator·관측·PPO를 기반으로 Isaac Lab 3.0/Newton에서 학습하는 독립 프로젝트입니다. 공유 Isaac Lab과 Go2 소스·환경은 변경하지 않습니다. 아래 설명과 v15/v16 문서는 이전 버전용입니다.
 
 보존한 이전 구현은 **Stage1 v14: 센서·기존 속도 추정기를 사용하는 직접 PPO**입니다. Actor는 추정 속도를, Critic은 실제 속도·접촉·지형 정보를 사용하며 추정기를 지도학습으로 함께 최적화합니다. 교사 모방학습은 사용하지 않고 v13 교사와 기존 모델·결과를 비교 기준으로 보존합니다. 보행 전후진 상한 ±1.0m/s, 속도 연동 2~2.5Hz clock, 착지 후 정지 복원과 상황별 추정 진단을 추가했습니다. 실제 운동 성능은 아직 미검증입니다. [v14 설계·명령](docs/stage1_v14.md)을 따릅니다.
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v14.sh both
+bash scripts/legacy/train_stage1_v14.sh both
 ```
 
 주행 다음 보행을 각각 5000회 처음부터 학습합니다. `teacher` 인자는 붙이지 않습니다. 이하의 v5~v13 설명·명령은 과거 버전용이며 그대로 유지합니다.
@@ -26,9 +28,9 @@ v5를 보존한 수정 실험은 `Research-S10-Stage1V6-Drive` / `Research-S10-S
 
 v8도 `stage1/env_cfg_v8.py`와 `stage1/rewards_v8.py`로 관리합니다. 커리큘럼·관측·이벤트·지형은 버전 없는 기능 파일에 구현하고 각 env cfg에서 선택합니다. 기존 버전의 구현은 유지하며, 기능 파일을 버전마다 복제하지 않습니다.
 
-v9도 `stage1/env_cfg_v9.py`와 `stage1/rewards_v9.py` 두 파일에 버전을 붙입니다. `bash scripts/train_stage1_v9.sh drive teacher`는 새 v9 교사를 학습하며, 기존 실행 스크립트의 Task는 바꾸지 않습니다.
+v9도 `stage1/env_cfg_v9.py`와 `stage1/rewards_v9.py` 두 파일에 버전을 붙입니다. `bash scripts/legacy/train_stage1_v9.sh drive teacher`는 새 v9 교사를 학습하며, 기존 실행 스크립트의 Task는 바꾸지 않습니다.
 
-v10도 `stage1/env_cfg_v10.py`와 `stage1/rewards_v10.py`로 관리합니다. 보상 계산식·가중치는 v9와 동일하고, 전환 함수는 기존 `curriculum.py`, 표본 배분과 전환 승급 상태는 기존 `task_curriculum.py`에 추가합니다. `bash scripts/train_stage1_v10.sh drive teacher`는 별도 v10 실행을 시작합니다. 진행 중인 v9는 이 수정으로 바뀌지 않습니다.
+v10도 `stage1/env_cfg_v10.py`와 `stage1/rewards_v10.py`로 관리합니다. 보상 계산식·가중치는 v9와 동일하고, 전환 함수는 기존 `curriculum.py`, 표본 배분과 전환 승급 상태는 기존 `task_curriculum.py`에 추가합니다. `bash scripts/legacy/train_stage1_v10.sh drive teacher`는 별도 v10 실행을 시작합니다. 진행 중인 v9는 이 수정으로 바뀌지 않습니다.
 
 v10은 8m 피라미드를 반복하고 네 지형 모두 중앙 8×8m에서 균일 스폰합니다. `env -u PYTHONPATH .venv/bin/python scripts/view_terrain.py`로 물리 실행 없이 지형·스폰 HTML을 봅니다(`--row 9`: 최종 난도). 터미널은 보상·핵심 지표를 남기고 커리큘럼 단계는 변화할 때만 표시합니다. 상세 기록은 TensorBoard에 남습니다.
 
@@ -95,7 +97,7 @@ v5 이어 학습은 커리큘럼 진행도와 지형 레벨도 복원합니다. 
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v13.sh both teacher
+bash scripts/legacy/train_stage1_v13.sh both teacher
 ```
 
 주행 5000회 → 보행 5000회를 처음부터 학습합니다. v12와 기존 체크포인트는 보존합니다.
@@ -108,7 +110,7 @@ bash scripts/train_stage1_v13.sh both teacher
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v12.sh both teacher
+bash scripts/legacy/train_stage1_v12.sh both teacher
 ```
 
 체크포인트 없이 주행 5000회 → 보행 5000회를 순서대로 학습합니다.
@@ -120,7 +122,7 @@ bash scripts/train_stage1_v12.sh both teacher
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v11.sh both teacher
+bash scripts/legacy/train_stage1_v11.sh both teacher
 ```
 
 체크포인트 없이 랜덤 초기화하고 커리큘럼 0단계부터 주행 5000회 후 보행 5000회를 실행합니다.

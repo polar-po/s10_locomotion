@@ -71,7 +71,7 @@ play의 기본 4개 그래프를 유지한다. wz는 IMU 각속도를 사용하�
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-bash scripts/train_stage1_v14.sh both
+bash scripts/legacy/train_stage1_v14.sh both
 ```
 
 하나만 실행할 때는 `both` 대신 `drive` 또는 `walk`를 쓴다. `teacher` 인자는 붙이지 않는다. 추가 학습 인자는 뒤에 지정할 수 있다. 같은 v14 resume은 공식 CLI의 `--checkpoint`로 명시하고 이전 버전 모델은 넣지 않는다.
