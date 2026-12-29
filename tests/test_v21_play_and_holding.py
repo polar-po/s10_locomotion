@@ -69,7 +69,7 @@ def test_marker_tracks_world_height_and_only_body_color_changes(monkeypatch):
     class Marker:
         def __init__(self, cfg):
             assert [m.radius for m in cfg.markers.values()] == [0.04] * 5
-            assert len({m.visual_material.diffuse_color for m in cfg.markers.values()}) == 5
+            self.palette = [(name, m.visual_material.diffuse_color) for name, m in cfg.markers.items()]
 
         def visualize(self, **values):
             frames.append(values)
@@ -93,6 +93,13 @@ def test_marker_tracks_world_height_and_only_body_color_changes(monkeypatch):
     monkeypatch.setattr(NewtonManager, "create_visual_shape_color_writer", create_writer)
     display = HoldingDisplay(term)
     assert display.rgb == DEFAULT_RGB and len(colors) == 1
+    assert [display.marker.palette[i] for i in frames[-1]["marker_indices"].tolist()] == [
+        ("Moving", (0.02, 0.85, 0.13)),
+        ("Deceleration", (1.00, 0.90, 0.01)),
+        ("Wheel_Holding", (1.00, 0.20, 0.65)),
+        ("Full_Holding", (1.00, 0.01, 0.02)),
+        ("Recovery", (0.02, 0.30, 1.00)),
+    ]
     torch.testing.assert_close(frames[-1]["translations"], initial + torch.tensor([0, 0, 0.25]))
     torch.testing.assert_close(term.robot.data.root_pos_w.torch, initial)
     term.robot.data.root_pos_w.torch[:, 0] += 5

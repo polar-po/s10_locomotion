@@ -39,6 +39,12 @@ def control_snapshot(env):
         "width": torch.stack((local[:, 0, 1] - local[:, 1, 1], local[:, 2, 1] - local[:, 3, 1]), 1),
         "gait": torch.stack((term.phase, term.gait_amplitude, term.gait_frequency, term.gait_duty), 1),
     }
+    if hasattr(term, "walk_target"):
+        snapshot.update(
+            walk_target=term.walk_target.clone(),
+            walk_requested=term.walk_requested.clone(),
+            transition_active=term.transition_active.clone(),
+        )
     # Prefix additions to preserve existing trace fields and before/after timing.
     snapshot.update({f"diagnostic_{key}": value.clone() for key, value in sample_snapshot(term, local).items()})
     snapshot["diagnostic_recovery_causes"] = term.diagnostics.last_causes.clone()

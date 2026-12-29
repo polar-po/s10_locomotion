@@ -48,6 +48,8 @@ def analyze_sensor_trace(rows, index, dt):
     reset_after = rows["reset"][:, index].astype(bool).reshape(-1)
     breaks = np.r_[False, reset_after[:-1]]
     stop = (np.linalg.norm(command[:, :2], axis=1) < 0.05) & (abs(command[:, 2]) < 0.10)
+    if "trial_stop" in rows:
+        stop = rows["trial_stop"][:, index].reshape(-1).astype(bool)
     linear = np.linalg.norm(command[:, :2], axis=1)
     yaw_active = abs(command[:, 2]) >= 0.10
     error = velocity - command

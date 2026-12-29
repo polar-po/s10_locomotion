@@ -17,6 +17,9 @@ LEG_JOINTS = [f"{leg}_{joint}_joint" for leg in LEGS for joint in ("hipx", "hipy
 WHEEL_JOINTS = [f"{leg}_wheel_joint" for leg in LEGS]
 HISTORY = 5
 FRAME_SIZE = 63
+STAGE2_FRAME_SIZE = 71
+STAGE2_MODE = slice(68, 70)
+STAGE2_AMPLITUDE = 70
 
 
 class SensorReflection:
@@ -24,9 +27,16 @@ class SensorReflection:
 
     def __init__(self, cfg, device):
         group = cfg.observations.policy
+        walk = getattr(cfg, "stage1_revision", 0) in (25, 26, 27, 28) and cfg.commands.base_velocity.walking
+        expected = POLICY_TERMS + (("gait_phase", "gait_frequency", "gait_duty") if walk else ())
+        self.stage2 = getattr(cfg, "stage2_revision", None) == 1
+        if self.stage2:
+            if not walk or cfg.stage1_revision != 28:
+                raise ValueError("Stage2 V1 requires the V28 gait and holding observation layout.")
+            expected += ("locomotion_mode", "gait_amplitude")
         terms = tuple(key for key, value in vars(group).items() if hasattr(value, "func"))
         if (
-            terms != POLICY_TERMS
+            terms != expected
             or group.history_length != HISTORY
             or group.history_order != "time"
             or not group.flatten_history_dim
@@ -49,14 +59,22 @@ class SensorReflection:
         frame = list(range(9)) + [offset + i for offset in (9, 25, 41) for i in joints]
         frame += [57, 58] + [59 + leg for leg in opposite]
         self.frame_size = FRAME_SIZE
-        if getattr(cfg, "stage1_revision", None) in (21, 22):
+        if getattr(cfg, "stage1_revision", None) in (21, 22, 23, 24, 25, 26, 27, 28):
             # A scalar leg-ownership bit follows the two wheel mapping flags.
             frame = frame[:59] + [59] + [60 + leg for leg in opposite]
             self.frame_size += 1
+        if walk:
+            # The two phase channels precede frequency, duty and any Stage2 inputs.
+            phase = slice(self.frame_size, self.frame_size + 2)
+            self.frame_size = STAGE2_FRAME_SIZE if self.stage2 else self.frame_size + 4
+            frame.extend(range(len(frame), self.frame_size))
         self.frame = torch.tensor(frame, device=device)
         self.frame_sign = torch.tensor(
             [-1, 1, -1, 1, -1, 1, 1, -1, -1] + signs * 3 + [1] * (self.frame_size - 57), device=device
         )
+
+        if walk:
+            self.frame_sign[phase] = -1  # both amplitude-scaled clock terms shift half a cycle
 
     def policy(self, history):
         frames = history.unflatten(-1, (HISTORY, self.frame_size))
@@ -77,6 +95,7 @@ class SensorMirrorLoss:
 
         self.reflection = SensorReflection(cfg, device)
         self.mirror_loss_coeff = cfg.mirror_loss_coeff
+        self.turn_factor = getattr(cfg, "turn_mirror_factor", 1.0)
         self.stats = torch.zeros(len(PHASES), 2, device=device)
 
     def augment_batch(self, batch, original_batch_size):
@@ -100,6 +119,18 @@ class SensorMirrorLoss:
             self.stats.index_add_(
                 0, obs[PHASE_KEY].flatten().long(), torch.stack((row_mse, torch.ones_like(row_mse)), 1)
             )
+        if self.turn_factor != 1.0:
+            # Latest frame: 3 gyro + 3 gravity + (vx, vy, yaw). Use raw
+            # commands, not the mirrored commands or post-normalization values.
+            latest = obs["policy"][:, -self.reflection.frame_size :]
+            turning = (latest[:, 8].abs() >= 0.10) & (obs[PHASE_KEY].flatten() == 0)
+            factor = self.turn_factor
+            if self.reflection.stage2:
+                # The requested mode changes instantaneously. Use the actual gait
+                # envelope in both transition directions to keep the loss continuous.
+                drive = 1.0 - latest[:, STAGE2_AMPLITUDE].clamp(0.0, 1.0)
+                factor = 1.0 + (self.turn_factor - 1.0) * drive
+            row_mse = row_mse * torch.where(turning, factor, 1.0)
         return row_mse.mean()
 
     def write_stats(self, output, distributed):

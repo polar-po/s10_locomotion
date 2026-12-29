@@ -40,7 +40,8 @@ class S10Stage1DriveV18EnvCfg(S10Stage1DriveV17EnvCfg):
         super().validate_config()
         command = self.commands.base_velocity
         initial_stop, longitudinal, lateral, yaw, combined = command.command_allocation
-        if lateral != 0 or any(command.ranges.lin_vel_y) or initial_stop >= 1.0 or command.walking:
+        walk = self.stage1_revision in (25, 26, 27, 28) and command.walking
+        if initial_stop >= 1.0 or (not walk and (lateral != 0 or any(command.ranges.lin_vel_y) or command.walking)):
             raise ValueError("V18 Drive stop sequences require a mixture of forward/backward and/or yaw commands.")
         for weight, (low, high), deadband in (
             (longitudinal + combined, command.ranges.lin_vel_x, 0.05),

@@ -6,6 +6,105 @@ import gymnasium as gym
 from . import agents
 
 gym.register(
+    id="Research-S10-Stage2V1-Unified",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage2.env_cfg_v1:S10Stage2V1EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage2.env_cfg_v1:S10Stage2V1PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V28-Walk",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v28:S10Stage1WalkV28EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v28:S10Stage1WalkV28PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V27-Walk",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v27:S10Stage1WalkV27EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v27:S10Stage1WalkV27PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V26-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v26:S10Stage1DriveV26EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v26:S10Stage1DriveV26PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V26-Walk",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v26:S10Stage1WalkV26EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v26:S10Stage1WalkV26PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V25-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v25:S10Stage1DriveV25EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v25:S10Stage1DriveV25PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V25-Walk",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v25:S10Stage1WalkV25EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v25:S10Stage1WalkV25PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V24-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v24:S10Stage1DriveV24EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v24:S10Stage1DriveV24PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
+    id="Research-S10-Stage1V23-Drive",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage1.env_cfg_v23:S10Stage1DriveV23EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage1.env_cfg_v23:S10Stage1DriveV23PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
     id="Research-S10-Stage1V22-Drive",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,

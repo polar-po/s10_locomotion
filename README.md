@@ -1,6 +1,10 @@
 # S10 Locomotion
 
-최신 주행 Task는 **Stage1 V22 Drive**입니다. [설계·V21 대조 평가·학습 명령](docs/stage1_v22.md)에 다리 고정 해제, 정지 부하, 잡음 분포, 회전 자세 변경을 정리했습니다. `bash scripts/train_stage1_v22.sh`로 5000회 새 학습을 시작합니다. 학습과 물리 성능은 별도 검증이 필요합니다.
+[Stage2 V1 통합 정책](docs/stage2_v1.md)은 하나의 정책에서 Drive와 Walk를 전환합니다. 실행은 `bash scripts/train_stage2_v1.sh`이며 학습·물리 성능은 검증 전입니다.
+
+현재 주행은 [V26 Drive](docs/stage1_v26.md), 보행은 [V28 Walk](docs/stage1_v28.md)입니다. V28 보행은 `bash scripts/train_stage1_v28.sh walk 5000`으로 처음부터 학습합니다. [V27 Walk](docs/stage1_v27.md)는 비교용으로 유지합니다.
+
+[Stage1 V22 Drive](docs/stage1_v22.md)에 다리 고정 해제, 정지 부하, 잡음 분포, 회전 자세 변경과 V21 대조 평가를 정리했습니다.
 
 **Stage1 V17**은 추정기 없는 5프레임 센서 Actor와 기본 PPO, 상대 위치 바퀴 제어, 명령 기준 정지를 사용합니다.
 Drive/Walk는 별도 Task이며 V16 이하의 코드·결과는 보존합니다. 새 바퀴 제어의 물리 안정성과 학습 성능은 아직 검증하지 않았습니다.

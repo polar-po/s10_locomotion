@@ -4,6 +4,7 @@ import copy
 import hashlib
 import json
 import math
+from bisect import bisect_right
 from itertools import groupby
 
 import numpy as np
@@ -65,11 +66,55 @@ def fixed_push(phases, time_s, kind, delta):
     return {"phases": phases, "impulse": {"scheduled_s": time_s, "kind": kind, "delta": delta}}
 
 
+def transition_profiles():
+    # Keep these opt-in, including for users of the older extended suite.
+    f, b, left, right = (0.8, 0, 0), (-0.8, 0, 0), (0, 0, 0.8), (0, 0, -0.8)
+    return {
+        "change_speed": [phase(4), phase(6, (0.3, 0, 0)), phase(9, f), phase(12, (0.3, 0, 0)), phase(20)],
+        "change_reverse": [phase(4), phase(8, f), phase(12, b), phase(20)],
+        "change_turn": [
+            phase(4),
+            phase(6, f),
+            phase(8, (0.6, 0, 0.6)),
+            phase(10, (0.6, 0, -0.6)),
+            phase(12, f),
+            phase(20),
+        ],
+        "change_yaw": [phase(4), phase(8, left), phase(12, right), phase(20)],
+        "change_interrupt": [
+            phase(4),
+            phase(7, f),
+            phase(7.16),
+            phase(7.34, f),
+            phase(7.54, b),
+            phase(9, f),
+            phase(20),
+        ],
+        "change_restart": [phase(4), phase(7, f), phase(14), phase(16, b), phase(20)],
+        "change_lateral": [phase(4), phase(8, (0, 0.2, 0)), phase(12, (0, -0.2, 0)), phase(20)],
+        "change_fast": [phase(4), phase(8, (1.5, 0, 0)), phase(12, (-1.5, 0, 0)), phase(20)],
+    }
+
+
 def all_profiles():
     result = profiles()
+    result.update({name: {"phases": phases} for name, phases in transition_profiles().items()})
+    for name, vy in (("lateral_left", 0.20), ("lateral_right", -0.20)):
+        result[name] = {"phases": [phase(2), phase(8, (0, vy, 0)), phase(38)]}
+    for name, yaw in (("fast_left", 1.0), ("fast_right", -1.0)):
+        result[name] = {"phases": [phase(2), phase(8, (1.5, 0, yaw)), phase(38)]}
     for label in ("side", "roll"):
         impulse = dict(result["push_" + label]["impulse"], require_full=True, holding_s=0.5)
         result["full_push_" + label] = {"phases": [phase(50)], "impulse": impulse}
+    for axis, kind, delta in (
+        ("side", "linear_body", [0, 0.60, 0]),
+        ("roll", "angular_body", [1.40, 0, 0]),
+        ("yaw", "angular_body", [0, 0, 1.40]),
+    ):
+        result["full_push_" + axis + "_strong"] = {
+            "phases": [phase(50)],
+            "impulse": dict(kind=kind, delta=delta, require_full=True, earliest_s=5.0, deadline_s=25.0, holding_s=0.5),
+        }
     result["initial_stop_600"] = {"phases": [phase(600)]}
     for name in SHORT_STOP_PROFILES:
         movement = result[name.removesuffix("_stop7")]["phases"][1]["command"]
@@ -100,8 +145,18 @@ def suite_profiles(suite):
     if suite == "standard":
         return tuple(profiles())
     if suite == "extended":
-        optional = (*SHORT_STOP_PROFILES, "initial_stop_600", "full_push_side", "full_push_roll")
-        return tuple(name for name in all_profiles() if name not in optional)
+        optional = (
+            *SHORT_STOP_PROFILES,
+            *transition_profiles(),
+            "fast_left",
+            "fast_right",
+            "lateral_left",
+            "lateral_right",
+            "initial_stop_600",
+            "full_push_side",
+            "full_push_roll",
+        )
+        return tuple(name for name in all_profiles() if name not in optional and not name.startswith("full_push_"))
     return (
         "initial_stop",
         "forward_08",
@@ -155,6 +210,12 @@ def command_at(case, time_s):
         if time_s < item["end_s"] - 1e-8:
             return np.asarray(item["command"], dtype=np.float32)
     return np.zeros(3, dtype=np.float32)
+
+
+def walk_mode_at(case, time_s):
+    """Each switch toggles the user request, including while the robot is stopped."""
+    toggles = bisect_right(case.get("switch_at_s", ()), time_s + 1e-8)
+    return (case.get("locomotion_mode") == "walk") ^ bool(toggles % 2)
 
 
 def batches(cases, size):

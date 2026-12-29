@@ -35,6 +35,12 @@ def stopped(command):
     return (command[:, :2].norm(dim=1) < 0.05) & (command[:, 2].abs() < 0.10)
 
 
+def pure_lateral(command):
+    """Pure side steps have zero longitudinal and yaw requests in the Walk sampler."""
+    vx, vy, yaw = command.unbind(1)
+    return (vx == 0) & (vy.abs() >= 0.05) & (yaw == 0)
+
+
 def effective_stop_command(command):
     """All three axes are zero only inside the joint XY/yaw stop deadband."""
     return torch.where(stopped(command)[:, None], torch.zeros_like(command), command)

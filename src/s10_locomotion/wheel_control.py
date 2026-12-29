@@ -79,6 +79,13 @@ class WheelReferenceController:
             1,
         )
 
+    def _entry_ready(self, stop, flags, gyro, dt, was_holding, preparing):
+        quiet = stop & flags.all(1)
+        if preparing is not None:
+            quiet &= ~preparing
+        self.ready_age = torch.where(quiet & ~was_holding, self.ready_age + dt, 0.0)
+        return self.ready_age + 1e-7 >= self.profile["entry_dwell_s"]
+
     def update(
         self,
         stop,
@@ -95,10 +102,8 @@ class WheelReferenceController:
     ):
         p = self.profile
         was_holding = self.holding
-        quiet = stop & self.entry_guard_flags(gait_settled, wheel_velocity, leg_velocity, gyro, roll_pitch).all(1)
-        if preparing is not None:
-            quiet &= ~preparing
-        self.ready_age = torch.where(quiet & ~was_holding, self.ready_age + dt, 0.0)
+        flags = self.entry_guard_flags(gait_settled, wheel_velocity, leg_velocity, gyro, roll_pitch)
+        ready = self._entry_ready(stop, flags, gyro, dt, was_holding, preparing)
         exit_signals = self.recovery_guard_flags(q, wheel_velocity, gyro)
         self.exit_age = torch.where(exit_signals & was_holding[:, None], self.exit_age + dt, 0.0)
         recover = (
@@ -112,7 +117,7 @@ class WheelReferenceController:
         self.state[~stop] = self.MOVING
         self.state[stop & (self.state == self.MOVING)] = self.DECELERATION
         self.state[recover] = self.RECOVERY
-        enter = stop & ~was_holding & (self.ready_age + 1e-7 >= p["entry_dwell_s"])
+        enter = stop & ~was_holding & ready
         if prepared_entry is not None:
             enter |= stop & ~was_holding & prepared_entry
         self.state[enter] = self.HOLDING
@@ -153,14 +158,101 @@ class PostureWheelReferenceController(WheelReferenceController):
         return flags
 
 
-def make_wheel_reference_controller(q, physics_dt, delay_s, profile, rule):
+class WindowedWheelReferenceController(PostureWheelReferenceController):
+    """V23. Only yaw uses a window RMS. A peak or failed posture restarts the dwell."""
+
+    def __init__(self, q, physics_dt, delay_s, profile, **kwargs):
+        super().__init__(q, physics_dt, delay_s, profile, **kwargs)
+        self.period = profile["entry_sample_s"]
+        self.count = math.ceil(profile["entry_dwell_s"] / self.period - 1e-7)
+        self.yaw_squared = q.new_zeros(self.count, len(q))
+        self.cursor = 0
+        self.last_entry_flags = torch.zeros(len(q), 6, device=q.device, dtype=torch.bool)
+        self.mode_seconds = q.new_zeros(len(q))
+
+    def reset(self, ids, q):
+        super().reset(ids, q)
+        self.last_entry_flags[ids] = False
+        self.mode_seconds[ids] = 0
+        self.yaw_squared[:, ids] = 0
+
+    def _entry_ready(self, stop, flags, gyro, dt, was_holding, preparing):
+        if not math.isclose(dt, self.period, abs_tol=1e-7):
+            raise ValueError("Wheel entry window must use the policy period.")
+        p = self.profile
+        z = gyro[:, 2]
+        self.yaw_squared[self.cursor].copy_(z.square())
+        self.cursor = (self.cursor + 1) % self.count
+        flags[:, 4] = z.abs() < p["entry_yaw_peak"]
+        uninterrupted = super()._entry_ready(stop, flags, gyro, dt, was_holding, preparing)
+        # No samples preceding a peak, command, recovery or reset can qualify.
+        rms_ok = self.yaw_squared.mean(0) < p["entry_gyro_z"] ** 2
+        self.last_entry_flags.copy_(flags)
+        self.last_entry_flags[:, 4] &= ~uninterrupted | rms_ok
+        return uninterrupted & rms_ok
+
+    def update(self, *args, **kwargs):
+        previous = self.state.clone()
+        super().update(*args, **kwargs)
+        self.mode_seconds.copy_(torch.where(previous == self.state, self.mode_seconds + self.period, 0.0))
+
+
+class EntryWindow(WindowedWheelReferenceController):
+    """Only modify first entry. Recovery re-entry uses the saved V26 rule."""
+
+    def __init__(self, controller, physics_dt, delay, trial):
+        super().__init__(
+            controller.reference,
+            physics_dt,
+            delay,
+            controller.profile,
+            wheel_exit=controller.wheel_exit,
+            displacement_exit=controller.displacement_exit,
+        )
+        if trial not in ("window", "window_after1") or self.count != 10 or not math.isclose(self.period, 0.02):
+            raise ValueError("Expected V26 10-frame entry guard")
+        self.wait = 1.0 if trial == "window_after1" else 0.0
+        self.window = self.reference.new_zeros((self.count, len(self.state), 2))
+        self.good_ticks = torch.zeros_like(self.state)
+        self.stop_ticks = torch.zeros_like(self.state)
+
+    def reset(self, ids, q):
+        super().reset(ids, q)
+        self.good_ticks[ids] = self.stop_ticks[ids] = 0
+        self.window[:, ids] = 0
+
+    def _entry_ready(self, stop, flags, gyro, dt, was_holding, preparing):
+        xy, z = gyro[:, :2].norm(dim=1), gyro[:, 2]
+        self.window[self.cursor] = torch.stack((xy, z), 1)
+        original = super()._entry_ready(stop, flags, gyro, dt, was_holding, preparing)
+        first = stop & ~was_holding & (self.state != self.RECOVERY)
+        good = first & flags[:, :3].all(1) & flags[:, 5] & (xy < 0.20) & (z.abs() < 0.20)
+        if preparing is not None:
+            good &= ~preparing
+        self.stop_ticks = torch.where(stop, self.stop_ticks + 1, 0)
+        self.good_ticks = torch.where(good, self.good_ticks + 1, 0)
+        # A consecutive run fills the entire ring after any invalid or moving sample.
+        rms_ok = self.window.square().mean(0) < 0.10**2
+        xy_ok = rms_ok[:, 0] & (xy < 0.10)
+        yaw_ok = rms_ok[:, 1] & (self.window[:, :, 1].mean(0).abs() < 0.05) & (z.abs() < 0.10)
+        quiet = xy_ok & yaw_ok
+        use_window = first & (self.stop_ticks * dt + 1e-7 >= self.wait)
+        self.last_entry_flags[:, 3] = torch.where(use_window, xy_ok, self.last_entry_flags[:, 3])
+        self.last_entry_flags[:, 4] = torch.where(use_window, yaw_ok, self.last_entry_flags[:, 4])
+        return torch.where(use_window, quiet & (self.good_ticks >= self.count), original)
+
+
+def make_wheel_reference_controller(q, physics_dt, delay_s, profile, rule, *, first_entry="original"):
     """One controller selection for training, keyboard playback, and evaluation."""
     if rule not in WHEEL_REFERENCE_RULES:
         raise ValueError(f"Unknown wheel transition rule: {rule}")
+    if first_entry != "original" and (rule != "posture_no_wheel_exit" or "entry_yaw_peak" not in profile):
+        raise ValueError("The first-entry window requires the V26 posture and recovery guards.")
     if rule == "original":
         return WheelReferenceController(q, physics_dt, delay_s, profile)
     selected = WHEEL_REFERENCE_RULES[rule]
-    return PostureWheelReferenceController(
+    controller = WindowedWheelReferenceController if "entry_yaw_peak" in profile else PostureWheelReferenceController
+    base = controller(
         q,
         physics_dt,
         delay_s,
@@ -168,12 +260,14 @@ def make_wheel_reference_controller(q, physics_dt, delay_s, profile, rule):
         wheel_exit=selected["wheel_exit"],
         displacement_exit=selected["displacement_exit"],
     )
+    return base if first_entry == "original" else EntryWindow(base, physics_dt, delay_s, first_entry)
 
 
 class HoldingWheelHandover:
     """Interpolate the wheel P effort while damping uses the live velocity."""
 
-    def __init__(self, reference, physics_dt, blend_s):
+    def __init__(self, reference, physics_dt, blend_s, *, quintic=False):
+        self.quintic = quintic
         self.dt = physics_dt
         self.blend_s = blend_s
         self.target = torch.zeros_like(reference)
@@ -189,6 +283,10 @@ class HoldingWheelHandover:
         self.age[ids] = self.blend_s
         self.previous_state[ids] = -1
 
+    def blend_fraction(self):
+        u = self.age / self.blend_s
+        return (u**3 * (10 + u * (6 * u - 15))).clamp(0, 1) if self.quintic else u
+
     def update(self, controller, q, goal, kp, *, blend_recovery=False):
         state = controller.state
         holding = controller.holding
@@ -198,9 +296,9 @@ class HoldingWheelHandover:
         self.spring_at_transition.copy_(torch.where(entering[:, None], self.spring, self.spring_at_transition))
         self.age.copy_(torch.where(entering, 0.0, (self.age + self.dt).clamp_max(self.blend_s)))
         self.age.masked_fill_(~(holding | recovering), self.blend_s)
-        blend = self.age[:, None] / self.blend_s
+        blend = self.blend_fraction()[:, None]
         self.spring.copy_(torch.lerp(self.spring_at_transition, kp * (goal - q), blend))
-        self.target.copy_(torch.where(blend >= 1, goal, q + self.spring / kp))
+        self.target.copy_(torch.where(self.age[:, None] >= self.blend_s, goal, q + self.spring / kp))
         self.previous_state.copy_(state)
         return self.target
 

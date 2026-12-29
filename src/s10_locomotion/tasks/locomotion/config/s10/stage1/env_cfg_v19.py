@@ -102,8 +102,6 @@ class S10Stage1DriveV19EnvCfg(S10Stage1DriveV18EnvCfg):
             raise ValueError("Turning support needs a positive load and a yaw interval outside the stop deadband.")
 
     def configure_training_mix(self):
-        from .stop_spawn import StopScenarioRootReset, StopSurfaceTerrainGeneratorCfg
-
         for values, count in ((self.scenario_fractions, 6), (self.recovery_push_fractions, 3)):
             if len(values) != count or any(not 0 <= value <= 1 for value in values) or not math.isclose(sum(values), 1):
                 raise ValueError("The V19 scenario and disturbance fractions must each sum to one.")
@@ -117,6 +115,12 @@ class S10Stage1DriveV19EnvCfg(S10Stage1DriveV18EnvCfg):
         if c.class_type is not StopTrainingCommand:
             return
         c.class_type = BalancedStopTrainingCommand
+        self._install_stop_terrain()
+
+    def _install_stop_terrain(self):
+        from .stop_spawn import StopScenarioRootReset, StopSurfaceTerrainGeneratorCfg
+
+        c = self.commands.base_velocity
         generator = self.scene.terrain.terrain_generator
         self.scene.terrain.terrain_generator = StopSurfaceTerrainGeneratorCfg(
             **{key: value for key, value in vars(generator).items() if key != "class_type"},

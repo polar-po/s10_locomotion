@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from s10_locomotion.sensor_metric_analysis import analyze_sensor_trace, distribution, finite_json, runs
+from s10_locomotion.stop_recovery_cases import walk_mode_at
 
 CRITERIA = {"xy_speed_mps": 0.05, "yaw_rate_radps": 0.10, "gyro_xy_radps": 0.15, "dwell_s": 1.0}
 
@@ -25,6 +26,59 @@ def settling_latency(good, dt, dwell_s):
 def mean_or_none(values):
     values = [value for value in values if value is not None and np.isfinite(value)]
     return float(np.mean(values)) if values else None
+
+
+def mode_switches(rows, index, case, dt):
+    """One row per scheduled user request, even when the first episode ended early."""
+    n = int(rows["valid"][:, index].sum())
+    switches = case["switch_at_s"]
+    result = []
+    for i, time_s in enumerate(switches):
+        start = round(time_s / dt)
+        end = min(n, round(switches[i + 1] / dt)) if i + 1 < len(switches) else n
+        walk = walk_mode_at(case, time_s)
+        row = dict(
+            time_s=time_s,
+            target="walk" if walk else "drive",
+            observed=False,
+            at_stop=None,
+            motion_delay_s=None,
+            actor_delay_s=None,
+            gait_reached_s=None,
+        )
+        result.append(row)
+        if start >= end or rows["walk_target"][start, index] != walk:
+            continue
+        row["observed"] = True
+        moving = rows["mode"][start:end, index].reshape(-1) == 0
+        row["at_stop"] = not bool(moving[0])
+        if not moving.any():
+            continue
+        # A queued request may only take effect at the next start. Once that
+        # motion ends, do not count a later restart as a completed transition.
+        first = int(moving.argmax())
+        stops = np.flatnonzero(~moving[first:])
+        begin = start + first
+        if stops.size:
+            end = begin + int(stops[0])
+        row["motion_delay_s"] = first * dt
+        selected = rows["walk_requested"][begin:end, index] == walk
+        if selected.any():
+            row["actor_delay_s"] = (first + int(selected.argmax())) * dt
+        amplitude = rows["gait"][begin:end, index, 1]
+        reached = selected & ~rows["transition_active"][begin:end, index]
+        reached &= amplitude >= 1 - 1e-6 if walk else amplitude <= 0
+        if reached.any():
+            row["gait_reached_s"] = (first + int(reached.argmax())) * dt
+        window = slice(begin, min(end, begin + round(1 / dt)))
+        error = rows["velocity_body"][window, index] - rows["command_body"][window, index]
+        row.update(
+            motion_window_s=len(error) * dt,
+            xy_rmse_mps=float(np.sqrt((error[:, :2] ** 2).sum(1).mean())),
+            yaw_rmse_radps=float(np.sqrt((error[:, 2] ** 2).mean())),
+            tilt_peak_deg=float(np.rad2deg(abs(rows["roll_pitch"][window, index])).max()),
+        )
+    return finite_json(result)
 
 
 def wheel_torque_metrics(waveform, index, physics_dt, policy_dt):
@@ -116,7 +170,8 @@ def turn_metrics(command, velocity, trace):
     selected = abs(command[:, 2]) >= 0.10
     if not selected.any() or "diagnostic_wheel_center_body_m" not in trace:
         return {}
-    x = trace["diagnostic_wheel_center_body_m"][selected, 0, :, 0]
+    centers = trace["diagnostic_wheel_center_body_m"][selected, 0]
+    x = centers[:, :, 0]
     span = (x[:, :2] - x[:, 2:]).min(axis=1)
     skew = abs(x[:, ::2] - x[:, 1::2]).max(axis=1)
     yaw_error = velocity[selected, 2] - command[selected, 2]
@@ -127,6 +182,13 @@ def turn_metrics(command, velocity, trace):
         "turn_yaw_rmse_radps": float(np.sqrt(np.mean(yaw_error**2))),
         "turn_leg_peak_nm": float(abs(trace["diagnostic_torque"][selected, 0, :12]).max()),
     }
+    widths = centers[:, ::2, 1] - centers[:, 1::2, 1]
+    for axle, width in zip(("front", "rear"), widths.T, strict=True):
+        for percentile in (5, 50, 95):
+            metrics[f"turn_{axle}_width_p{percentile:02d}_m"] = float(np.percentile(width, percentile))
+    metrics["turn_width_outside_fraction"] = float(((widths < 0.28) | (widths > 0.45)).any(1).mean())
+    metrics["turn_hipx_rms_nm"] = float(np.sqrt(np.mean(trace["diagnostic_torque"][selected, 0, :12:3] ** 2)))
+    metrics["turn_vx_rmse_mps"] = float(np.sqrt(np.mean((velocity[selected, 0] - command[selected, 0]) ** 2)))
     if "diagnostic_contact" in trace:
         metrics["turn_four_support_fraction"] = float(trace["diagnostic_contact"][selected, 0].all(axis=1).mean())
     return metrics
@@ -188,6 +250,8 @@ def analyze_case(rows, index, case, dt, event, outcome, criteria=None):
         & ~reset
     )
     stop = (np.linalg.norm(command[:, :2], axis=1) < 0.05) & (abs(command[:, 2]) < 0.10)
+    if "trial_stop" in trace:
+        stop = trace["trial_stop"][:, 0].reshape(-1).astype(bool)
     yaw = trace["diagnostic_yaw"][:, 0].reshape(-1)
     full = trace.get("diagnostic_full_holding")
     if full is not None:
@@ -424,7 +488,13 @@ def write_csv(path, rows):
 
 def write_report(output, reports, metadata):
     output = Path(output)
-    version = "V22" if "V22" in metadata.get("task", "") else "V21"
+    task = metadata.get("task", "")
+    trial = metadata.get("trial_overrides", {})
+    version = next((v for v in ("V28", "V27", "V26", "V25", "V24", "V23", "V22") if v in task), "V21")
+    if "locomotion_mode" in metadata:
+        version = "Stage2 V1"
+    if trial.get("v23_handover"):
+        version = "V22 정책 + V23 인계"
     rows = [report["summary"] for report in reports]
     write_csv(output / "overview.csv", rows)
     write_csv(
@@ -496,16 +566,37 @@ def write_report(output, reports, metadata):
         "- startup 2초 정지는 이동 이력 검사에서 제외한다. initial_stop/외란 검사는 초기 정지부터 기록한다.",
         "- 외란이 있는 조건에서는 지정된 시각 또는 고정 유지 조건 충족 시 몸통 축 속도를 한 번 바꾼다.",
         "- 외란 미실시/회복 미진입은 회복 성공으로 세지 않는다. 최초 reset/영역 이탈/비유한 상태 후는 제외한다.",
-        "- 바퀴 토크 변화는 physics.npz의 실제 적용 토크를 사용한다. 전환 직후 한 정책 주기를 포함한다.",
+        "- 적용 토크 전체에서 집계하고 사건 전후 발췌는 peak_windows.npz에 저장한다."
+        if metadata.get("compact")
+        else "- 바퀴 토크 변화는 physics.npz의 실제 적용 토크를 사용한다. 전환 직후 한 정책 주기를 포함한다.",
         "- 지면 법선/접촉점 미끄럼은 근사 진단이며, world 기울기는 경사면에서 0이 목표가 아니다.",
         "- 고정 명령뿐 아니라 각 정지 직전 1초의 실제 속도도 summary.json/stop_segments.csv에 남긴다.",
         "- 학습 전 명목 물성에서 고정된 동작 명령을 사용했다. 신경망의 자세 유지 성능은 학습 뒤 평가한다."
         if metadata.get("holding_check")
-        else "- 동일 체크포인트와 명목 물성에서 수행한 평가다. 실험 제어기의 재학습 성능은 별도로 확인한다.",
+        else "- 평가 전용 조건의 고정 정책 결과다. 재학습 성능은 별도로 확인한다.",
         "",
         "| 지형 | 이력 | 완료/검사 | 미정착 구간 | 정지 RMS m/s | 최대 변위 평균 m | Recovery/분 평균 |",
         "|---|---|---:|---:|---:|---:|---:|",
     ]
+    if "locomotion_mode" in metadata:
+        lines[5:5] = [f"Stage2 V1 시작 모드는 {metadata['locomotion_mode']}입니다."]
+        switches = [{"case_id": r["case"]["id"], **s} for r in reports for s in r.get("mode_switches", ())]
+        if switches:
+            write_csv(output / "mode_switches.csv", switches)
+            lines[5:5] = [
+                "`mode_switches.csv`는 요청부터 첫 이동, Actor 모드 반영, 보행 진폭 도달까지의 시간을 기록합니다. "
+                "미도달은 빈칸입니다. 추종 오차와 기울기는 첫 이동부터 최대 1초 동안 집계합니다.",
+            ]
+    if metadata.get("v26_trial"):
+        lines[5:5] = [
+            "전환 지표는 가공 전 요청 시점부터 command_changes.csv에 기록한다. "
+            "기존 정지 지표의 시작은 제어기의 정지 진입 시점이다.",
+            "큰 토크 반전은 인접한 두 토크의 부호가 다르고 두 절댓값이 모두 20 N·m를 넘을 때 센다. "
+            "5 ms 공통 표본과 원래 주기별 집계를 함께 비교한다.",
+        ]
+    if any(trial.values()):
+        settings = ", ".join(f"{k}={v}" for k, v in trial.items() if v)
+        lines[5:5] = [f"- 평가 전용 변경 {settings}"]
     if "deceleration_noise" in metadata:
         lines[5:5] = [
             f"주행 후 감속 탐색 `{metadata['deceleration_noise']}`, "
@@ -578,6 +669,27 @@ def write_report(output, reports, metadata):
                         f"{fmt(row['turn_skew_p95_m'])} | {fmt(row['turn_yaw_rmse_radps'])} | "
                         f"{fmt(row.get('turn_four_support_fraction'))} |"
                     )
+        if any("turn_width_outside_fraction" in row for row in rows):
+            lines += [
+                "",
+                "### 회전 시 차체 기준 바퀴 간격",
+                "",
+                "| 조건 | 앞 p05/50/95 m | 뒤 p05/50/95 m | 28~45 cm 이탈 비율 | Hip X RMS Nm | vx RMSE m/s |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+            for row in rows:
+                if "turn_width_outside_fraction" not in row:
+                    continue
+                front, rear = (
+                    " / ".join(fmt(row[f"turn_{axle}_width_p{p}_m"]) for p in ("05", "50", "95"))
+                    for axle in ("front", "rear")
+                )
+                lines.append(
+                    f"| {row['case_id']} | {front} | {rear} | {fmt(row['turn_width_outside_fraction'])} | "
+                    f"{fmt(row['turn_hipx_rms_nm'])} | {fmt(row['turn_vx_rmse_mps'])} |"
+                )
+    if "wheel_friction" in metadata:
+        lines[2:2] = [f"바퀴 형상 마찰계수 {metadata['wheel_friction']}, 반발계수 0. 접촉쌍의 유효 마찰은 별도다.", ""]
     if metadata.get("holding_trial"):
         lines[2:2] = [f"비교 조건 `{metadata['holding_trial']}`  {metadata['conditions']}", ""]
     if metadata.get("holding_check"):
@@ -625,6 +737,8 @@ def write_diagnostic_plots(output, reports, maximum=6):
                 for j, name in enumerate(("vx", "vy")):
                     axes[0].plot(times, vel[:, j], label=f"{name} actual")
                     axes[0].plot(times, cmd[:, j], "--", label=f"{name} cmd")
+                    if "trial_stop" in archive:
+                        axes[0].plot(times, archive["requested"][:n, index, j], ":", label=f"{name} request")
                 axes[0].set_ylabel("body m/s")
                 axes[1].plot(times, vel[:, 2], label="yaw actual")
                 axes[1].plot(times, cmd[:, 2], "--", label="yaw cmd")

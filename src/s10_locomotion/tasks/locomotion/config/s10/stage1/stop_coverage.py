@@ -7,6 +7,8 @@ from s10_locomotion.sensor_measurements import tensor
 SCENARIOS = ("주행 전용", "주행 후 정지", "초기 자연 정지", "Holding 전용", "외란 후 정지 유지", "외란 후 재출발")
 SURFACES = ("평탄", "요철", "경사", "경계·혼합", "미판정")
 GUARDS = ("quiet", "joints", "mean", "applied", "alignment", "wheels")
+LOAD_GUARDS = ("body", "joints", "load_rms", "load_peak", "load_std", "wheels")
+GROUPS = ("usual", "action", "sensor", "both")
 FULL_FIELDS = (
     "guard_seconds",
     *(f"fail_{name}_seconds" for name in GUARDS),
@@ -77,7 +79,14 @@ class StopCoverage:
 
     def __init__(self, env):
         self.env = env
-        self.names = FIELDS + FULL_FIELDS if getattr(env.cfg, "stage1_revision", 0) in (21, 22) else FIELDS
+        full = getattr(env.cfg, "stage1_revision", 0) in (21, 22, 23, 24, 25, 26, 27, 28)
+        self.names = FIELDS + FULL_FIELDS if full else FIELDS
+        self.guards = GUARDS
+        if getattr(env.cfg, "stage1_revision", None) in (23, 24, 25, 26, 27, 28):
+            self.guards = LOAD_GUARDS
+            self.names = tuple(k for k in self.names if not k.startswith("fail_")) + tuple(
+                f"fail_{key}_seconds" for key in self.guards
+            )
         self.values = torch.zeros(
             (len(self.names), 3, len(SCENARIOS) * len(SURFACES)), dtype=torch.float64, device=env.device
         )
@@ -85,13 +94,23 @@ class StopCoverage:
         self.fields = {name: i for i, name in enumerate(self.names)}
         self.enabled = False
         self.live = {"bad_orientation_count": torch.zeros((), device=env.device, dtype=torch.long)}
-        if getattr(env.cfg, "stage1_revision", 0) == 22:
+        if getattr(env.cfg, "stage1_revision", 0) in (22, 23, 24, 25, 26, 27, 28):
             self.mix = torch.zeros(2, 4, dtype=torch.float64, device=env.device)
             for i, name in enumerate(("usual", "action", "sensor", "both")):
                 self.live[f"{name}_holding_seconds"] = self.mix[0, i]
                 self.live[f"{name}_full_seconds"] = self.mix[1, i]
             for name in ("slow_releases", "full_peak_integral", "adjust_peak_integral"):
                 self.live[name] = self.mix.new_zeros(())
+        if self.guards == LOAD_GUARDS:
+            self.segments = StopSegments(env, self.live)
+        if getattr(env.cfg, "stage1_revision", None) in (24, 25, 26, 27, 28):
+            self.quality = SettlingQuality(env, self.live)
+            if env.cfg.stage1_revision in (25, 26, 27, 28):
+                from s10_locomotion.drive_diagnostics import DetailedMotion, MotionCounters
+
+                self.motion = (DetailedMotion if env.cfg.stage1_revision in (26, 27, 28) else MotionCounters)(
+                    env, self.live
+                )
         self._previous = None
         self.start_step = 0
         self.total_steps = 1
@@ -101,6 +120,13 @@ class StopCoverage:
         self._previous = None
         for counter in self.live.values():
             counter.zero_()
+        if hasattr(self, "motion"):
+            motor = self.env.action_manager.get_term("joint_pos").motor
+            if hasattr(self.motion, "reset"):
+                self.motion.reset(slice(None))
+            motor.reversals.clear()
+            motor.flip_count.zero_()
+            motor.last_torque.zero_()
         self.start_step = self.env.common_step_counter
         self.total_steps = total_steps
         self.enabled = True
@@ -127,13 +153,21 @@ class StopCoverage:
             for name in ("natural_stop", "natural_hold"):
                 values[f"{prefix}_{name}"] = by_scenario[self.fields[name], scenario]
         if "full_entries" in self.fields:
-            for key in FULL_FIELDS:
+            for key in self.names[len(FIELDS) :]:
                 values[key] = by_scenario[self.fields[key]].sum()
+        if hasattr(self, "motion"):
+            motor = self.env.action_manager.get_term("joint_pos").motor
+            values.update(motor.reversals.counters())
         values.update(self.live)
+        if hasattr(self, "motion"):
+            values["large_torque_flips"] = motor.flip_count
         totals = torch.stack(list(values.values()))
         delta = totals if self._previous is None else totals - self._previous
         self._previous = totals
-        return dict(zip(values, delta.tolist(), strict=True))
+        result = dict(zip(values, delta.tolist(), strict=True))
+        if hasattr(self, "motion") and hasattr(motor.reversals, "take_example"):
+            result.update(motor.reversals.take_example())
+        return result
 
     def add(self, field, scenario, surface, windows, value=None):
         if not self.enabled:
@@ -207,11 +241,20 @@ class StopCoverage:
             self.event("full_downhill", term, full & slope, along_slope * dt)
             eligible = holding & (h.age >= h.minimum) & (~full | h.entered)
             self.event("guard_seconds", term, eligible, step)
-            for i, name in enumerate(GUARDS):
+            for i, name in enumerate(self.guards):
                 self.event(f"fail_{name}_seconds", term, eligible & ~h.checks[:, i], step)
             self.event("ready_seconds", term, holding & h.ready_motion, step)
-            self.event("blocked_seconds", term, holding & h.ready_motion & (h.span < h.p["min_span_m"]), step)
+            span = getattr(h, "window_span", h.span)
+            self.event("blocked_seconds", term, holding & h.ready_motion & (span < h.p["min_span_m"]), step)
             torque = snapshot["torque"].abs()
+            if hasattr(self, "segments"):
+                self.segments.sample(term, valid, torque)
+            if hasattr(self, "quality"):
+                self.quality.sample(term, snapshot, valid)
+            if hasattr(self, "motion"):
+                self.motion.sample(term, snapshot, valid)
+                if h.leg_action is not None:
+                    h.leg_action.motor.reversals.contact(snapshot["contact"], valid)
             if hasattr(self, "mix"):
                 group = term.noise_group.long()
                 self.mix[0].scatter_add_(0, group, holding.double() * dt)
@@ -359,3 +402,191 @@ class StopCoverage:
                         cells.append(mean(v["adjust_" + kind], adjusting) + " / " + mean(v["full_" + kind], full))
                     rows.append("| " + " | ".join(cells) + " |")
         return rows
+
+
+class StopSegments:
+    """Score each observed natural stop once at its end, including failures before a latch."""
+
+    columns = (
+        "stops",
+        "wheel_hits",
+        "full_hits",
+        "wheel_wait_s",
+        "full_wait_s",
+        "yaw_block_s",
+        "full_wait_block_s",
+        "reblocks",
+        "relatches",
+    )
+
+    def __init__(self, env, live):
+        self.dt = env.step_dt
+        if getattr(env.cfg, "stage1_revision", None) in (24, 25, 26, 27, 28):
+            self.columns = (*self.columns, "wheel_to_full_s", "full_by_5s")
+        self.totals = torch.zeros((len(GROUPS), len(self.columns)), device=env.device, dtype=torch.float64)
+        self.rows = torch.zeros((env.num_envs, len(self.columns)), device=env.device)
+        self.clock = torch.zeros(env.num_envs, device=env.device)
+        self.group = torch.zeros(env.num_envs, device=env.device, dtype=torch.long)
+        self.full_peak = torch.zeros_like(self.clock)
+        self.in_full = torch.zeros_like(self.clock, dtype=torch.bool)
+        self.pending = self.in_full.clone()
+        self.live = live
+        for i, name in enumerate(GROUPS):
+            for k, col in enumerate(self.columns):
+                live[f"{name}_{col}"] = self.totals[i, k]
+        for k in ("full_peak_delta_integral", "full_pose_integral", "large_torque_flips"):
+            live[k] = self.totals.new_zeros(())
+
+    def close(self, ids):
+        self.totals.index_add_(0, self.group[ids], self.rows[ids].double())
+        self.rows[ids] = 0
+        self.clock[ids] = 0
+        self.in_full[ids] = False
+        self.pending[ids] = False
+
+    def sample(self, term, valid, torque):
+        h, c = term.full_hold, term.controller
+        # Scenario 1 is drive-stop and 2 is natural initial stop. Exclude
+        # scripted preparation, push scenarios and drive-only from this ratio.
+        stop = valid & term.stop & ((term.scenario == 1) | (term.scenario == 2))
+        end = ~stop & (self.rows[:, 0] > 0)
+        self.totals.index_add_(0, self.group, (self.rows * end[:, None]).double())
+        self.rows.masked_fill_(end[:, None], 0)
+        self.group.copy_(term.noise_group)
+        self.clock.copy_(torch.where(stop, self.clock + self.dt, 0))
+        first_wheel = stop & c.holding & (self.rows[:, 1] == 0)
+        first_full = stop & h.active & (self.rows[:, 2] == 0)
+        self.rows[:, 0] = stop
+        self.rows[:, 1] += first_wheel
+        self.rows[:, 2] += first_full
+        self.rows[:, 3] += first_wheel * (self.clock - self.dt)
+        self.rows[:, 4] += first_full * (self.clock - self.dt)
+        self.rows[:, 5] += (stop & ~c.holding & ~c.last_entry_flags[:, 4]) * self.dt
+        self.rows[:, 6] += (stop & c.holding & ~h.active & (h.age >= h.minimum)) * self.dt
+        self.rows[:, 7] += stop & h.released
+        self.rows[:, 8] += stop & self.pending & h.entered
+        if len(self.columns) > 9:
+            self.rows[:, 9] += first_full * (self.clock - self.dt - self.rows[:, 3])
+            self.rows[:, 10] += first_full & (self.clock - self.dt <= 5.00001)
+        self.pending.copy_(stop & c.holding & ~h.active & (self.pending | h.released))
+        full = valid & h.active
+        peak = torque[:, :12].amax(1)
+        self.full_peak.copy_(torch.where(full & ~self.in_full, peak, self.full_peak))
+        self.in_full.copy_(full)
+        self.live["full_peak_delta_integral"].add_(((peak - self.full_peak) * full).sum() * self.dt)
+        pose = tensor(term.robot.data.joint_pos)[:, term.leg_ids]
+        self.live["full_pose_integral"].add_(((pose - h.pose).abs().amax(1) * full).sum() * self.dt)
+        if h.leg_action is not None:
+            self.live["large_torque_flips"].copy_(h.leg_action.motor.flip_count)
+
+
+class SettlingQuality:
+    """V24 rollout sums. Never derive a transition or a reward from these measurements."""
+
+    turns = ("pivot_left", "pivot_right", "rolling_left", "rolling_right")
+    fields = (
+        "brake_n",
+        "brake_yaw_sq",
+        "adjust_n",
+        "adjust_yaw_sq",
+        "latched_n",
+        "latched_yaw_sq",
+        "brake_yaw_fail",
+        "brake_xy_fail",
+        "brake_joint_fail",
+        "capture_n",
+        "capture_yaw_fail",
+        "capture_xy_fail",
+        "capture_joint_fail",
+        "capture_wheel_fail",
+        "capture_load_fail",
+        "capture_span_fail",
+        "long_n",
+        "long_first_rms",
+        "long_last_rms",
+        *(f"{turn}_{field}" for turn in turns for field in ("n", "roll", "fl", "fr", "hl", "hr", "yaw_sq")),
+    )
+
+    def __init__(self, env, live):
+        self.capture_detail = getattr(env.cfg, "stage1_revision", None) in (27, 28)
+        if self.capture_detail:
+            self.fields = self.fields + tuple(
+                f"capture_detail_{name}"
+                for name in ("yaw_rms", "yaw_mean", "yaw_only", "joint_range", "joint_speed", "both")
+            )
+        self.totals = torch.zeros(len(self.fields), dtype=torch.float64, device=env.device)
+        live.update(zip(self.fields, self.totals.unbind(), strict=True))
+        self.steps = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+        self.end = round(5.0 / env.step_dt)
+        self.window = round(0.5 / env.step_dt)
+        self.early = torch.zeros((env.num_envs, 12), device=env.device)
+        self.late = torch.zeros_like(self.early)
+
+    def reset(self, ids):
+        self.steps[ids] = 0
+
+    def sample(self, term, s, valid):
+        h, c = term.full_hold, term.controller
+        brake = valid & term.stop & (c.state == c.DECELERATION)
+        adjust = valid & c.holding & ~h.active
+        latched = valid & h.active
+        yaw_sq = s["gyro"][:, 2].square()
+        values = [v for mask in (brake, adjust, latched) for v in (mask, yaw_sq * mask)]
+        # Exact instantaneous entry predicates, including peak/dwell logic on yaw.
+        values.extend(brake & ~c.last_entry_flags[:, i] for i in (4, 3, 2))
+        eligible = adjust & (h.age >= max(h.minimum, h.window))
+        xy = h.history[:, :, 28].mean(0)
+        values.extend(
+            (
+                eligible,
+                eligible & ~h.yaw_ok,
+                eligible & (xy > h.p["gyro_xy"] ** 2),
+                eligible & ~h.checks[:, 1],
+                eligible & ~h.checks[:, 5],
+                eligible & ~h.checks[:, 2:5].all(1),
+                eligible & (h.window_span < h.p["min_span_m"]),
+            )
+        )
+        # Paired windows within a single unbroken full hold. Score once at 5 seconds.
+        self.steps.copy_(torch.where(latched, self.steps + 1, 0))
+        first = self.steps == 1
+        tau2 = s["torque"][:, :12].square()
+        self.early.copy_(torch.where(first[:, None], 0.0, self.early))
+        self.late.copy_(torch.where(first[:, None], 0.0, self.late))
+        self.early.add_(tau2 * (latched & (self.steps <= self.window))[:, None])
+        self.late.add_(tau2 * ((self.steps > self.end - self.window) & (self.steps <= self.end))[:, None])
+        done = self.steps == self.end
+        values.append(done)
+        values.extend((window.amax(1) / self.window).sqrt() * done for window in (self.early, self.late))
+        cmd = s["command"]
+        turning = valid & ~term.stop & (cmd[:, 2].abs() >= 0.10)
+        left, rolling = cmd[:, 2] > 0, cmd[:, :2].norm(dim=1) >= 0.05
+        error = (s["velocity"][:, 2] - cmd[:, 2]).square()
+        # V24 HipX neutral angles are zero. Report signed angles in FL/FR/HL/HR order.
+        hip = s["leg_error"][:, ::3]
+        for condition in (~rolling & left, ~rolling & ~left, rolling & left, rolling & ~left):
+            mask = turning & condition
+            values.extend((mask, s["roll_pitch"][:, 0] * mask, *(hip * mask[:, None]).unbind(1), error * mask))
+        if self.capture_detail:
+            # Read the exact window used by LoadAwareFullHolding. "Only yaw"
+            # requires every other veto (including instantaneous peaks) to pass.
+            lo, hi = torch.aminmax(h.history[:, :, :12], dim=0)
+            peaks = h.history[:, :, 30:33].amax(0)
+            other_ok = (
+                (xy <= h.p["gyro_xy"] ** 2)
+                & (peaks[:, 0] < h.p["release_gyro"] ** 2)
+                & (peaks[:, 1] <= h.p["max_tilt"])
+                & h.checks[:, 1:].all(1)
+                & (h.window_span >= h.p["min_span_m"])
+            )
+            values.extend(
+                (
+                    eligible & (h.history[:, :, 29].mean(0) > h.yaw_rms_limit**2),
+                    eligible & (h.yaw_history.mean(0).abs() > h.p["gyro_z"]),
+                    eligible & ~h.yaw_ok & other_ok,
+                    eligible & ((hi - lo).amax(1) > h.p["joint_range"]),
+                    eligible & (peaks[:, 2] > h.p["joint_speed"]),
+                    eligible & ~h.yaw_ok & ~h.checks[:, 1],
+                )
+            )
+        self.totals.add_(torch.stack(values, 1).sum(0))

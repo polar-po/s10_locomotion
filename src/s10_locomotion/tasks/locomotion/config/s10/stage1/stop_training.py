@@ -26,12 +26,33 @@ def mixed_policy_sensor(env, sensor, amplitude, asset_cfg=None, wheel_asset_cfg=
         value = projected_gravity(env)
     else:
         raise ValueError(f"Unknown policy sensor {sensor}")
-    if not env.cfg.observations.policy.enable_corruption:
-        return value
     term = env.command_manager.get_term("base_velocity")
-    scale = getattr(term, "sensor_noise_factor", None)
-    noise = torch.empty_like(value).uniform_(-amplitude, amplitude)
-    return value + (noise if scale is None else noise * scale[:, None])
+    if env.cfg.observations.policy.enable_corruption:
+        scale = getattr(term, "sensor_noise_factor", None)
+        noise = torch.empty_like(value).uniform_(-amplitude, amplitude)
+        if getattr(env.cfg, "_evaluation_noise_sensor", sensor) == sensor:
+            value = value + (noise if scale is None else noise * scale[:, None])
+    tau = getattr(env.cfg, "_evaluation_rate_tau_s", getattr(env.cfg, "holding_rate_tau_s", 0.0))
+    if tau and sensor in ("base_ang_vel", "joint_vel"):
+        return filtered_rate(term, sensor, value, env.common_step_counter, env.step_dt, tau)
+    return value
+
+
+def filtered_rate(term, sensor, value, step, dt, tau):
+    """Filter new actor measurements only. Guard, PD and critic inputs bypass this function."""
+    active = term.stop & term.controller.holding & ~term.full_hold.active & ~term.full_hold.released
+    state = term.rate_history.get(sensor)
+    if state is None:
+        old, prior, last = value, torch.zeros_like(active), -1
+    else:
+        old, prior, last = state
+    if last == step:
+        # Observation queries must not advance the filter twice.
+        return torch.where((prior & active)[:, None], old, value)
+    use = active & prior & (last + 1 == step)
+    out = torch.where(use[:, None], torch.lerp(old, value, -math.expm1(-dt / tau)), value)
+    term.rate_history[sensor] = (out.clone(), active.clone(), step)
+    return out
 
 
 DRIVE_ONLY, DRIVE_STOP, INITIAL_STOP, HOLD_ONLY, PUSH_STOP, PUSH_RESTART = range(6)
@@ -84,8 +105,39 @@ class StopTrainingCommand(StopSequenceCommand):
         ones = torch.ones_like(self.time_left)
         self.diagnostics.add({f"Stop/Training/{name}": (ones, mask) for name, mask in events.items()})
 
+    def _walk_commands(self, ids, stop, count):
+        previous = self.requested[ids]
+        vx, vy, yaw = previous.unbind(1)
+        turn = 4 + (yaw < 0).long() + 2 * (previous[:, :2].norm(dim=1) >= 0.05).long()
+        straight = torch.where(vx.abs() >= 0.05, 2 + (vx < 0).long(), 8 + (vy < 0).long())
+        origin = torch.where(yaw.abs() >= 0.10, turn, straight)
+        self.stop_origin_kind[ids] = torch.where(
+            stop & (count == 1) & ~stopped(previous), origin, self.stop_origin_kind[ids]
+        )
+        cdf = previous.new_tensor(self.cfg.command_allocation[1:]).cumsum(0)
+        choice = torch.searchsorted(cdf, torch.rand(len(ids), device=self.device) * cdf[-1], right=True).clamp_max(3)
+        bounds = self.cfg.ranges
+        axes = torch.stack(
+            [
+                self._sample_active_axis(len(ids), limits, threshold)
+                for limits, threshold in ((bounds.lin_vel_x, 0.05), (bounds.lin_vel_y, 0.05), (bounds.ang_vel_z, 0.1))
+            ],
+            1,
+        )
+        mask = previous.new_tensor(((1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1)))[choice]
+        command = self.feasible_command(axes * mask)
+        self.requested[ids] = torch.where(stop[:, None], 0.0, command)
+
     def _resample_command(self, env_ids):
         ids = indices(self._env, env_ids)
+        if self.cfg.walking:
+            count = self.command_counter[ids]
+            initial = torch.rand(len(ids), device=self.device) < self.cfg.command_allocation[0]
+            stop = ((count == 0) & initial) | ((count == 1) & ~stopped(self.requested[ids]))
+            self._walk_commands(ids, stop, count)
+            duration = self.time_left.new_empty(len(ids)).uniform_(*self.cfg.stop_resampling_time_range)
+            self.time_left[ids] = torch.where(stop, duration, self.time_left[ids])
+            return
         previous = self.requested[ids].clone()
         super()._resample_command(ids)
         after_motion = (self.command_counter[ids] > 0) & stopped(self.requested[ids]) & ~stopped(previous)
@@ -230,7 +282,7 @@ class BalancedStopTrainingCommand(StopTrainingCommand):
         self.push_recovering = torch.zeros_like(self.stop)
         self.returned_from_push = torch.zeros_like(self.stop)
         self.coverage = StopCoverage(env)
-        if getattr(env.cfg, "stage1_revision", 0) == 22:
+        if getattr(env.cfg, "stage1_revision", 0) in (22, 23, 24, 25, 26, 27, 28):
             self.noise_group = torch.zeros_like(self.scenario)
             self.sensor_noise_factor = torch.ones_like(self.time_left)
             self._group_cdf = self.time_left.new_tensor(env.cfg.stop_noise_mix["fractions"]).cumsum(0)
@@ -259,6 +311,12 @@ class BalancedStopTrainingCommand(StopTrainingCommand):
     def reset(self, env_ids=None):
         ids = indices(self._env, env_ids)
         manager = self._env.termination_manager
+        if self.coverage.enabled and hasattr(self.coverage, "segments"):
+            self.coverage.segments.close(ids)
+            if hasattr(getattr(self.coverage, "motion", None), "reset"):
+                self.coverage.motion.reset(ids)
+            if hasattr(self.coverage, "quality"):
+                self.coverage.quality.reset(ids)
         if self.coverage.enabled and "bad_orientation_2" in getattr(manager, "active_terms", ()):
             ended = (self._env.episode_length_buf[ids] > 0) & manager.get_term("bad_orientation_2")[ids]
             self.coverage.live["bad_orientation_count"] += ended.sum()
@@ -353,6 +411,12 @@ class BalancedStopTrainingCommand(StopTrainingCommand):
         stop = ((count == 0) & (scenario >= INITIAL_STOP)) | ((count == 1) & (scenario == DRIVE_STOP))
         hold_only = scenario == HOLD_ONLY
         stop |= hold_only
+        if self.cfg.walking:
+            self._walk_commands(ids, stop, count)
+            duration = self.time_left.new_empty(len(ids)).uniform_(*self.cfg.stop_resampling_time_range)
+            self.time_left[ids] = torch.where(stop, duration, self.time_left[ids])
+            self.time_left[ids] = torch.where(hold_only, self._env.cfg.episode_length_s + 1, self.time_left[ids])
+            return
         long, yaw, combined = (self.cfg.command_allocation[i] for i in (1, 3, 4))
         allocation = self.requested.new_tensor((long, yaw, combined)).cumsum(0)
         category = torch.searchsorted(allocation, torch.rand(len(ids), device=self.device) * allocation[-1], right=True)
@@ -414,6 +478,9 @@ class BalancedStopTrainingCommand(StopTrainingCommand):
             & (distance >= self._env.cfg.stop_surface_min_travel_m)
             & ((self.surface == self.coverage.SLOPE) | (self.surface == self.coverage.ROUGH))
         )
+        self._surface_stop(target_reached)
+
+    def _surface_stop(self, target_reached):
         self.time_left.masked_fill_(target_reached, 0.0)
 
     def _record_transition(self, previous_state, causes):

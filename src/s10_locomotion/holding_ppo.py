@@ -16,11 +16,55 @@ def standardized(a):
     return (a - a.mean()) / (a.std(correction=int(a.numel() > 1)) + 1e-8)
 
 
+class Stage2ModeStats:
+    """Partition the original rollout by the mode seen when each action was sampled."""
+
+    def __init__(self, policy, actor_rows, critic_rows, advantage):
+        from .sensor_symmetry import STAGE2_FRAME_SIZE, STAGE2_MODE
+
+        self.mode = policy[:, -STAGE2_FRAME_SIZE:][:, STAGE2_MODE].detach()
+        self.totals = policy.new_zeros((2, 9), dtype=torch.float32)
+        # Count distinct rollout rows once, before independent PPO permutations.
+        self.totals[:, 0] = self.mode[actor_rows].sum(0)
+        self.totals[:, 1] = self.mode[critic_rows].sum(0)
+        self._sum(actor_rows, 2, advantage, advantage.square())
+
+    @torch.no_grad()
+    def _sum(self, rows, start, *values):
+        samples = torch.stack([value.flatten().float() for value in values], 1)
+        self.totals[:, start : start + len(values)] += (self.mode[rows, :, None] * samples[:, None, :]).sum(0)
+
+    def actor(self, rows, kl, entropy):
+        self._sum(rows, 4, torch.ones_like(kl), kl, entropy)
+
+    def critic(self, rows, squared_error):
+        self._sum(rows, 7, torch.ones_like(squared_error), squared_error)
+
+    def write(self, output, distributed):
+        if distributed:
+            dist.all_reduce(self.totals)
+        for name, totals in zip(("Drive", "Walk"), self.totals.tolist(), strict=True):
+            actor, critic, advantage, square, n_actor, kl, entropy, n_critic, error = totals
+            prefix = f"Stage2/PPO/{name}/"
+            output[prefix + "actor_rows"] = actor
+            output[prefix + "critic_rows"] = critic
+            output[prefix + "full_rows"] = critic - actor
+            if actor:
+                mean = advantage / actor
+                output[prefix + "advantage_mean"] = mean
+                output[prefix + "advantage_std"] = max(0.0, square / actor - mean**2) ** 0.5
+            if n_actor:
+                output[prefix + "kl"] = kl / n_actor
+                output[prefix + "entropy"] = entropy / n_actor
+            if n_critic:
+                output[prefix + "critic_mse"] = error / n_critic
+
+
 @torch.no_grad()
 def adapt_lr(alg, old_params, new_params):
     kl = alg.actor.get_kl_divergence(old_params, new_params)
     if alg.schedule != "adaptive" or alg.desired_kl is None:
-        return
+        return kl
     mean = kl.mean()
     if alg.is_multi_gpu:
         aggregate = torch.stack((kl.sum(), kl.new_tensor(kl.numel())))
@@ -36,6 +80,7 @@ def adapt_lr(alg, old_params, new_params):
         alg.learning_rate = min(1e-2, alg.learning_rate * 1.5)
     for group in alg.optimizer.param_groups:
         group["lr"] = alg.learning_rate
+    return kl
 
 
 def update_holding(alg):
@@ -60,6 +105,9 @@ def update_holding(alg):
     totals = dict(value=0.0, surrogate=0.0, entropy=0.0)
     if alg.sensor_mirror is not None:
         totals["symmetry"] = 0.0
+    smoother = getattr(alg, "smoother", None)
+    if smoother is not None:
+        totals["smoothness"] = 0.0
     if not batches:
         storage.clear()
         return dict(totals, update_skipped=1.0)
@@ -67,6 +115,9 @@ def update_holding(alg):
     values = storage.values.flatten(0, 1)
     returns = storage.returns.flatten(0, 1)
     adv = (returns - values)[actor_rows].flatten()
+    modes = None
+    if getattr(alg, "stage2", False):
+        modes = Stage2ModeStats(obs["policy"], actor_rows, critic_rows, adv)
     if n_actor and not alg.normalize_advantage_per_mini_batch:
         adv = standardized(adv)
     actions = storage.actions.flatten(0, 1)
@@ -82,6 +133,8 @@ def update_holding(alg):
             ):
                 value = alg.critic(obs[c])
                 error = (value - returns[c]).square()
+                if modes is not None:
+                    modes.critic(c, error)
                 if alg.use_clipped_value_loss:
                     clipped = values[c] + (value - values[c]).clamp(-alg.clip_param, alg.clip_param)
                     error = torch.maximum(error, (clipped - returns[c]).square())
@@ -93,8 +146,11 @@ def update_holding(alg):
                     batch = obs[a]
                     alg.actor(batch, stochastic_output=True)
                     ratio = (alg.actor.get_output_log_prob(actions[a]) - logp[a]).exp()
-                    entropy = alg.actor.output_entropy.mean()
-                    adapt_lr(alg, tuple(x[a] for x in params), alg.actor.output_distribution_params)
+                    entropy_rows = alg.actor.output_entropy
+                    entropy = entropy_rows.mean()
+                    kl = adapt_lr(alg, tuple(x[a] for x in params), alg.actor.output_distribution_params)
+                    if modes is not None:
+                        modes.actor(a, kl, entropy_rows)
                     advantage = standardized(adv[ia]) if alg.normalize_advantage_per_mini_batch else adv[ia]
                     clipped_ratio = ratio.clamp(1 - alg.clip_param, 1 + alg.clip_param)
                     surrogate = torch.maximum(-advantage * ratio, -advantage * clipped_ratio).mean()
@@ -105,6 +161,10 @@ def update_holding(alg):
                         mirror = alg.sensor_mirror.compute_loss(alg.actor, SimpleNamespace(observations=batch), len(a))
                         loss = loss + alg.sensor_mirror.mirror_loss_coeff * mirror
                         totals["symmetry"] += mirror.detach()
+                    if smoother is not None:
+                        smooth = smoother.loss(alg.actor, batch)
+                        loss = loss + smoother.p["coefficient"] * smooth
+                        totals["smoothness"] += smooth.detach()
             alg.optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if alg.is_multi_gpu:
@@ -114,6 +174,8 @@ def update_holding(alg):
             clip_grad_norm_(alg.critic.parameters(), alg.max_grad_norm, error_if_nonfinite=True)
             alg.optimizer.step()
 
+    if modes is not None:
+        modes.write(alg.update_stats, alg.is_multi_gpu)
     # Full-only batches must not even decay Adam moments or alter actor normalization.
     if n_actor:
         alg.actor.update_normalization(obs[actor_rows])

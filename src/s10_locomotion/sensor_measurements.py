@@ -178,7 +178,9 @@ def sample_snapshot(term, local=None):
             "mirror_error": mirror_error,
             "terrain_group": terrain_group,
             "terrain_level": terrain.terrain_levels.float(),
-            "entry_guards": term.controller.entry_guard_flags(
+            "entry_guards": term.controller.last_entry_flags
+            if hasattr(term.controller, "last_entry_flags")
+            else term.controller.entry_guard_flags(
                 term.gait_amplitude <= 0,
                 result["joint_velocity"][:, 12:],
                 result["joint_velocity"][:, :12],
@@ -193,7 +195,7 @@ def sample_snapshot(term, local=None):
             "torque_fraction": ratio_full[:, all_ids],
             # Match the previous-action channel used by this checkpoint during deterministic playback too.
             "action": env.cfg.observations.policy.actions.func(env)
-            if getattr(env.cfg, "stage1_revision", None) in (19, 20, 21, 22)
+            if getattr(env.cfg, "stage1_revision", None) in (19, 20, 21, 22, 23, 24, 25, 26, 27, 28)
             else env.action_manager.action,
             "target_jump": action.target_jump,
             "torque_target_jump": action.torque_target_jump,
@@ -205,6 +207,12 @@ def sample_snapshot(term, local=None):
     )
     if hasattr(term, "full_hold"):
         h = term.full_hold
+        if getattr(env.cfg, "stage1_revision", None) in (27, 28):
+            c = term.controller
+            result["entry_progress"] = torch.where(
+                c.state == c.DECELERATION, (c.good_ticks / c.count).clamp_max(1), result["entry_progress"]
+            )
+            result["full_yaw_ok"] = h.yaw_ok
         result["full_holding"] = h.active
         result["leg_release"] = h.released
         if h.smooth_enabled or h.trace_releases:
@@ -219,6 +227,8 @@ def sample_snapshot(term, local=None):
         result["leg_pd_applied_rad"] = env.action_manager.get_term("joint_pos").applied_target
     if getattr(term, "stop_training", False):
         result["min_vertical_load"] = forces[:, :, 2].clamp_min(0).amin(1)
+        if getattr(env.cfg, "stage1_revision", None) == 26 and not term.cfg.walking:
+            result["turn_vertical_n"] = forces[:, :, 2]
     posture_detail = term.diagnostics.posture_detail
     if posture_detail:
         nominal_y = term.gait.nominal[:, 1]

@@ -15,6 +15,7 @@ from s10_locomotion.tasks.locomotion.config.s10.stage1.curriculum import (
     UnifiedVelocityCommand,
 )
 from s10_locomotion.tasks.locomotion.config.s10.stage1.sensor_control import SensorControlCommand
+from s10_locomotion.tasks.locomotion.config.s10.stage2.commands import UnifiedControl
 from s10_locomotion.tasks.locomotion.mdp.commands import UniformThresholdVelocityCommand
 
 CONTROLS = """시각화 창을 클릭하고 영문 입력 상태에서 조작하세요.
@@ -179,6 +180,15 @@ class UnifiedKeyboardVelocityCommand(_Stage1KeyboardMixin, UnifiedVelocityComman
 class SensorControlKeyboardCommand(SensorControlCommand):
     """Keyboard commands use the same clock, state machine, and references as training."""
 
+    def set_command(self, value):
+        panel = getattr(self, "speed_panel", None)
+        if panel is None or not panel.extended:
+            return super().set_command(value)
+        bounds = self.requested.new_tensor(panel.bounds)
+        # The extended Play panel requests the actual policy command. Keep the
+        # training sampler and scripted evaluation on their own feasibility path.
+        self.requested.copy_(self.requested.new_tensor(value).clamp(bounds[:, 0], bounds[:, 1]))
+
     def _resample_command(self, env_ids):
         self.requested[env_ids] = 0
 
@@ -187,22 +197,48 @@ class SensorControlKeyboardCommand(SensorControlCommand):
         if viewer is None:
             raise RuntimeError("키보드 재생에는 --viz newton_gl이 필요합니다.")
         panel = getattr(self, "speed_panel", None)
+        if isinstance(self, UnifiedKeyboardCommand):
+            self._read_mode(viewer, panel)
         if panel is not None:
             self.set_command(panel.target(self))
         else:
             from types import SimpleNamespace
 
-            keyboard = SimpleNamespace(ranges=self.cfg.ranges, initial_ranges=sensor_keyboard_ranges(self))
-            self.set_command(stage1_keyboard_velocity(viewer.is_key_down, keyboard))
+            limits = sensor_keyboard_ranges(self)
+            keyboard = SimpleNamespace(ranges=self.cfg.ranges, initial_ranges=limits)
+            shift = limits if isinstance(self, UnifiedKeyboardCommand) else None
+            self.set_command(stage1_keyboard_velocity(viewer.is_key_down, keyboard, shift))
         super()._update_command()
+
+
+class UnifiedKeyboardCommand(SensorControlKeyboardCommand, UnifiedControl):
+    """Keep mode intent on the host until the next command update, including during stops."""
+
+    keyboard_walk = False
+    _mode_key_down = False
+
+    def _read_mode(self, viewer, panel):
+        down = viewer.is_key_down("m")
+        if down and not self._mode_key_down:
+            if panel is None:
+                self.keyboard_walk = not self.keyboard_walk
+                print("요청 모드 " + ("Walk" if self.keyboard_walk else "Drive"))
+            elif not panel.block_keyboard:
+                panel.select_mode(not self.keyboard_walk)
+        self._mode_key_down = down
+        self.extended_play = panel is not None and panel.extended
+        self.set_walk_mode(self.keyboard_walk)
 
 
 def configure_keyboard(env_cfg):
     """이 재생 인스턴스의 명령 소스를 바꾸고 시간 제한 자동 종료를 해제합니다."""
     command = env_cfg.commands.base_velocity
-    if getattr(env_cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22):
+    if getattr(env_cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         env_cfg.validate_control_contract()
-        env_cfg.commands.base_velocity = replace(command, class_type=SensorControlKeyboardCommand)
+        keyboard_type = (
+            UnifiedKeyboardCommand if getattr(env_cfg, "stage2_revision", None) == 1 else SensorControlKeyboardCommand
+        )
+        env_cfg.commands.base_velocity = replace(command, class_type=keyboard_type)
         env_cfg.curriculum.terrain_levels = None
         env_cfg.terminations.time_out = None
         return
@@ -310,7 +346,7 @@ def validate_checkpoint_revision(checkpoint, env_cfg):
     import yaml
 
     revision = getattr(env_cfg, "stage1_revision", None)
-    if revision in (17, 18, 19, 20, 21, 22):
+    if revision in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         import torch
 
         from s10_locomotion.baseline_runner import prepare_playback_contract
@@ -398,7 +434,8 @@ def main(argv=None):
         print("열(+Y): " + " → ".join(generator.sub_terrains) + ". 행(+X): 낮은 난도 → 높은 난도.")
     else:
         print("지도: 원래 학습 지도.")
-    print(f"관측 노이즈: {'학습 설정 유지' if args.train_env_cfg else '일반 재생 설정(비활성)'}")
+    noise_on = env_cfg.observations.policy.enable_corruption
+    print(f"관측 노이즈: {'활성' if noise_on else '비활성'}")
     with launch_simulation(env_cfg, args):
         env = gym.make(args.task, cfg=env_cfg)
         telemetry = None
@@ -422,12 +459,15 @@ def main(argv=None):
                 from s10_locomotion.playback_holding import HoldingDisplay
 
                 display = HoldingDisplay(term)
-                print("상태 구  파랑 주행 / 노랑 감속 / 주황 바퀴 고정 / 초록 전체 고정 / 빨강 회복")
+                if env_cfg.stage1_revision in (23, 24, 25, 26, 27, 28):
+                    print("상태 구  초록 주행 / 노랑 감속 / 파랑 하나 바퀴 고정 / 파랑 둘 전체 고정 / 빨강 회복")
+                else:
+                    print("상태 구  초록 주행 / 노랑 감속 / 핑크 바퀴 고정 / 빨강 전체 고정 / 파랑 회복")
             if args.speed_ui and isinstance(term, SensorControlCommand):
                 from s10_locomotion.playback_ui import SensorSpeedPanel
 
                 viewer = next(viz for viz in env.unwrapped.sim.visualizers if viz.cfg.visualizer_type == "newton_gl")
-                panel = SensorSpeedPanel(term, viewer, display)
+                panel = SensorSpeedPanel(term, viewer, display, extended=hasattr(term, "full_hold"))
                 panel.attach()
                 term.speed_panel = panel
             elif args.speed_ui and isinstance(term, Stage1VelocityCommand):
@@ -446,12 +486,23 @@ def main(argv=None):
             command_cfg = env_cfg.commands.base_velocity
             if isinstance(term, SensorControlCommand):
                 print(CONTROLS.split("기본 속도:")[0])
-                print(f"V{env_cfg.stage1_revision} 일반 키 범위: {sensor_keyboard_ranges(term)}")
-                print(
-                    f"Shift/UI 명령 범위: vx={command_cfg.ranges.lin_vel_x}, "
-                    f"vy={command_cfg.ranges.lin_vel_y}, yaw={command_cfg.ranges.ang_vel_z}"
-                )
-                print("정지·이동 명령은 즉시 적용합니다. Walk 결합 명령은 보행 작업 범위에 맞춰 축소합니다.")
+                unified = hasattr(term, "walk_target")
+                if unified:
+                    print("Stage2 V1은 Drive로 시작합니다. M 키로 Drive와 Walk를 전환합니다.")
+                    print("정지 중 바꾼 모드는 다음 이동 시 적용됩니다. 속도 설정은 모드별로 유지합니다.")
+                version = "Stage2 V1" if unified else f"V{env_cfg.stage1_revision}"
+                print(f"{version} 일반 키 범위: {sensor_keyboard_ranges(term)}")
+                if args.speed_ui:
+                    print(f"Play UI 명령 범위 (vx, vy, yaw) {panel.bounds}")
+                elif not unified:
+                    print(f"Shift 명령 범위 {command_cfg.ranges}")
+                if not unified:
+                    print("정지·이동 명령은 즉시 적용합니다.")
+                if term.cfg.walking:
+                    if args.speed_ui and panel.extended:
+                        print("Walk UI는 작업 범위를 넘어도 명령을 전달합니다. 주파수·듀티 제한은 유지합니다.")
+                    else:
+                        print("Walk는 보행 작업 범위에 맞춰 명령을 축소합니다.")
             elif isinstance(
                 env.unwrapped.command_manager.get_term("base_velocity"),
                 Stage1VelocityCommand,

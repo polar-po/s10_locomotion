@@ -16,7 +16,14 @@ from isaaclab.utils import configclass, replace
 def curriculum_rough(difficulty, cfg):
     # Lab의 기본 random_uniform_terrain은 difficulty를 무시합니다.
     amplitude = cfg.amplitude_range[0] + difficulty * (cfg.amplitude_range[1] - cfg.amplitude_range[0])
-    meshes, origin = random_uniform_terrain(difficulty, replace(cfg, noise_range=(-amplitude, amplitude)))
+    # Cubic overshoot can trigger Lab's vertical-wall XY shift before we clip Z.
+    # Skip that shift only when even the largest possible clipped height step
+    # cannot reach the threshold. The spawn lookup needs every XY grid point.
+    threshold = cfg.slope_threshold
+    if threshold is not None and 2 * amplitude <= threshold * cfg.horizontal_scale:
+        threshold = None
+    rough = replace(cfg, noise_range=(-amplitude, amplitude), slope_threshold=threshold)
+    meshes, origin = random_uniform_terrain(difficulty, rough)
     # 기본 함수의 cubic 보간이 원래 높이 범위를 넘을 수 있어 최종 메시에서 제한합니다.
     for mesh in meshes:
         mesh.vertices[:, 2] = np.clip(mesh.vertices[:, 2], -amplitude, amplitude)

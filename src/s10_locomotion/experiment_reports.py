@@ -274,13 +274,14 @@ def _sensor_metric_tables(dest, metrics, run_dir):
     )
 
 
+def _event_revision(scalars):
+    return next((v for v in range(28, 19, -1) if f"V{v}/Events/recovery" in scalars), 19)
+
+
 def _v19_progress(scalars):
     """Only counts from the current rollout, including events in episodes that have not ended."""
-    version = "V20" if "V20/Events/recovery" in scalars else "V19"
-    if "V21/Events/recovery" in scalars:
-        version = "V21"
-    if "V22/Events/recovery" in scalars:
-        version = "V22"
+    revision = _event_revision(scalars)
+    version = f"V{revision}"
     events = version + "/Events/"
     ppo = version + "/PPO/"
     series = {
@@ -348,7 +349,7 @@ def _v19_progress(scalars):
             noise = group("leg_std wheel_std", first, last, statistics.fmean, ".4g", prefix)
             rows.append(f"| {first}–{last} | {rate} | {state} | {kl} | {noise} |")
             rate = ""
-    if version in ("V21", "V22"):
+    if revision >= 21:
         rows += [
             "",
             "### 바퀴와 다리 Holding 분리",
@@ -378,19 +379,24 @@ def _v19_progress(scalars):
             "최소 대기 시간이 지난 조정 표본 중 각 조건이 실패한 비율이다. 여러 조건이 함께 실패할 수 있다. "
             "형상 대기 시간은 움직임 조건이 모두 충족됐을 때만 센다.",
             "",
-            "| iter | 판정 s | 관절속도·IMU | 관절각 | 평균 목표 | 적용 목표 | 두 목표 차이 | 바퀴각 |",
+            "| iter | 판정 s | 몸통 | 다리 | 부하 RMS | 순간 부하 | 부하 변동 | 바퀴각 |"
+            if revision >= 23
+            else "| iter | 판정 s | 관절속도·IMU | 관절각 | 평균 목표 | 적용 목표 | 두 목표 차이 | 바퀴각 |",
             "|---|---:|---:|---:|---:|---:|---:|---:|",
         ]
         for first, last in windows:
             seconds = sum(v for i, v in series.get(events + "guard_seconds", {}).items() if first <= i <= last)
             cells = [f"{first}–{last}", f"{seconds:.1f}"]
-            for guard in ("quiet", "joints", "mean", "applied", "alignment", "wheels"):
+            guards = ("quiet", "joints", "mean", "applied", "alignment", "wheels")
+            if revision >= 23:
+                guards = ("body", "joints", "load_rms", "load_peak", "load_std", "wheels")
+            for guard in guards:
                 failures = [
                     v for i, v in series.get(events + "fail_" + guard + "_seconds", {}).items() if first <= i <= last
                 ]
                 cells.append(f"{100 * sum(failures) / seconds:.1f}%" if seconds and failures else "—")
             rows.append("| " + " | ".join(cells) + " |")
-    if version == "V22":
+    if revision >= 22:
         rows += [
             "",
             "### 잡음 조건별 다리 고정 시간과 부하",
@@ -420,7 +426,62 @@ def _v19_progress(scalars):
                 value = totals.get(label + "_peak_integral")
                 loads.append(f"{value / length:.2f}" if length > 0 and value is not None else "—")
             rows.append("| " + " | ".join(cells + [" / ".join(loads)]) + " |")
-    if version in ("V20", "V21", "V22") and any(tag.endswith("/mirror_samples") for tag in series):
+    if revision >= 23:
+        rows += [
+            "",
+            "### 종료된 자연 정지 구간",
+            "",
+            "주행 후 정지와 초기 자연 정지만 포함한다. 리셋도 종료로 처리하며 아직 진행 중이면 제외한다. "
+            "진입은 정지별 최초 한 번, 시간은 진입한 정지에서 명령부터 잰 평균이다. "
+            "재고정은 바퀴를 유지한 경우만 센다.",
+            "",
+            "| iter | 잡음 축소 | 정지 | 바퀴 / 전체 진입 | 바퀴 / 전체 대기 s | yaw 차단 누적 s | "
+            "다리 조정 대기 누적 s | 해제 / 재고정 |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for first, last in windows:
+            totals = {
+                k.removeprefix(events): sum(v for i, v in data.items() if first <= i <= last)
+                for k, data in series.items()
+                if k.startswith(events)
+            }
+            for key, label in (("usual", "없음"), ("action", "행동"), ("sensor", "관측"), ("both", "둘 다")):
+
+                def count(k, prefix=key, source=totals):
+                    return source.get(prefix + "_" + k, 0)
+
+                waits = []
+                for stage in ("wheel", "full"):
+                    hits = count(stage + "_hits")
+                    waits.append(f"{count(stage + '_wait_s') / hits:.2f}" if hits else "—")
+                rows.append(
+                    f"| {first}–{last} | {label} | {count('stops'):.0f} | "
+                    f"{count('wheel_hits'):.0f} / {count('full_hits'):.0f} | {' / '.join(waits)} | "
+                    f"{count('yaw_block_s'):.2f} | {count('full_wait_block_s'):.2f} | "
+                    f"{count('reblocks'):.0f} / {count('relatches'):.0f} |"
+                )
+        rows += [
+            "",
+            "### 고정 자세와 다리 토크",
+            "",
+            "고정 중 최대 축 토크의 진입 대비 증감과 최대 관절각 변화는 시간 평균이다. "
+            "반전은 모든 모드의 200 Hz 인접 표본에서 동일 축 양쪽 모두 20 Nm를 넘으며 부호가 바뀐 횟수다.",
+            "",
+            "| iter | 최대 축 토크 증감 Nm | 관절각 변화 rad | 큰 토크 반전 |",
+            "|---|---:|---:|---:|",
+        ]
+        for first, last in windows:
+
+            def accumulated(name, start=first, end=last):
+                return sum(v for i, v in series.get(events + name, {}).items() if start <= i <= end)
+
+            duration = accumulated("full_seconds")
+            averages = [
+                f"{accumulated(k) / duration:.5f}" if duration else "—"
+                for k in ("full_peak_delta_integral", "full_pose_integral")
+            ]
+            rows.append(f"| {first}–{last} | {' | '.join(averages)} | {accumulated('large_torque_flips'):.0f} |")
+    if revision >= 20 and any(tag.endswith("/mirror_samples") for tag in series):
         rows += [
             "",
             "### 액터 좌우 대칭 오차",
@@ -443,7 +504,129 @@ def _v19_progress(scalars):
                 count = sum(n for _, n in pairs)
                 cells.append(f"{sum(v * n for v, n in pairs) / count:.4g}" if count else "미관측")
             rows.append("| " + " | ".join(cells) + " |")
+    if revision >= 24:
+        rows.extend(_settling_progress(series, windows, version))
+    if revision >= 25:
+        rows.extend(_motion_progress(series, windows, version))
     return rows
+
+
+def _settling_progress(series, windows, version="V24"):
+    """Use closed segments for timing and exposure-weighted sums for guard diagnostics."""
+    stops, policy, turns = [], [], []
+    blockers = []
+    for first, last in windows:
+        label = f"{first}–{last}"
+        totals = {
+            k.removeprefix(version + "/Events/"): sum(v for i, v in points.items() if first <= i <= last)
+            for k, points in series.items()
+            if k.startswith(version + "/Events/")
+        }
+
+        def ratio(key, denominator, *, root=False, factor=1.0, data=totals):
+            if not data.get(denominator) or key not in data:
+                return "—"
+            value = data[key] / data[denominator]
+            return f"{factor * (math.sqrt(max(0, value)) if root else value):.3f}"
+
+        def combined(name, data=totals):
+            return sum(data.get(g + "_" + name, 0) for g in ("usual", "action", "sensor", "both"))
+
+        hits = combined("full_hits")
+        if "capture_detail_yaw_rms" in totals:
+
+            def failures(keys, ratio=ratio):
+                return " / ".join(ratio("capture_detail_" + k, "capture_n", factor=100) for k in keys.split())
+
+            blockers.append(
+                f"| {label} | {totals.get('capture_n', 0):.0f} | {failures('yaw_rms yaw_mean yaw_only')} | "
+                f"{failures('joint_range joint_speed both')} |"
+            )
+        delay = f"{combined('wheel_to_full_s') / hits:.2f}" if hits else "—"
+        yaw = " / ".join(ratio(k + "_yaw_sq", k + "_n", root=True) for k in ("brake", "adjust", "latched"))
+        guards = []
+        for mode, keys in (("brake", "yaw xy joint"), ("capture", "yaw xy joint wheel load span")):
+            guards.append(" / ".join(ratio(mode + "_" + k + "_fail", mode + "_n", factor=100) for k in keys.split()))
+        stops.append(
+            f"| {label} | {combined('full_by_5s'):.0f}/{combined('stops'):.0f} | {delay} | {yaw} | "
+            f"{guards[0]} | {guards[1]} | {totals.get('long_n', 0):.0f} | "
+            f"{ratio('long_first_rms', 'long_n')} / {ratio('long_last_rms', 'long_n')} |"
+        )
+        for state in ("Moving", "Deceleration", "Holding", "Recovery"):
+            prefix = version + "/PPO/" + state + "/"
+
+            def weighted(key, weight, root=False, prefix=prefix, first=first, last=last):
+                counts = series.get(prefix + weight, {})
+                pairs = [
+                    (v, counts[i])
+                    for i, v in series.get(prefix + key, {}).items()
+                    if first <= i <= last and i in counts
+                ]
+                count = sum(w for _, w in pairs)
+                if not count:
+                    return "—"
+                mean = sum(v * w for v, w in pairs) / count
+                return f"{math.sqrt(mean) if root else mean:.4g}"
+
+            def mean_kl(key, prefix=prefix, first=first, last=last):
+                items = [v for i, v in series.get(prefix + key, {}).items() if first <= i <= last]
+                return f"{statistics.fmean(items):.4g}" if items else "—"
+
+            count = sum(v for i, v in series.get(prefix + "smooth_samples", {}).items() if first <= i <= last)
+            policy.append(
+                f"| {label} | {state} | {count:.0f} | {weighted('smooth_mse', 'smooth_samples')} | "
+                f"{weighted('smooth_weighted', 'smooth_samples')} | {weighted('mean_delta_sq', 'mean_pairs', True)} | "
+                f"{mean_kl('leg_kl')} / {mean_kl('wheel_kl')} |"
+            )
+        for key in ("pivot_left", "pivot_right", "rolling_left", "rolling_right"):
+            n = key + "_n"
+            angles = " / ".join(ratio(key + "_" + k, n, factor=180 / math.pi) for k in ("roll", "fl", "fr", "hl", "hr"))
+            turns.append(
+                f"| {label} | {key} | {totals.get(n, 0):.0f} | {angles} | {ratio(key + '_yaw_sq', n, root=True)} |"
+            )
+    return [
+        "",
+        f"### {version} 정지 지연과 진동",
+        "",
+        "5초 기준은 종료된 자연 정지 전체, 시간은 양쪽에 진입한 구간만 집계한다. "
+        "차단율은 각 단계 표본 중 중복 가능한 조건 위반 비율이다. 바퀴는 감속 중 판정값, "
+        "다리는 최소 대기 후 윈도우 판정값이다. 부하는 동일한 연속 전체 고정의 첫 0.5초와 4.5~5초 최대 축 RMS다.",
+        "",
+        "| iter | 5초 내 전체/정지 | 바퀴→전체 s | 감속/조정/전체 yaw RMS rad/s | 바퀴 yaw/xy/관절 % | "
+        "다리 yaw/xy/관절/바퀴/부하/간격 % | 5초 유지 건수 | 초기/후기 Nm |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+        *stops,
+        *(
+            [
+                "",
+                "최소 대기를 마친 바퀴 잠금 중 조정 표본에 대한 비율이다. 조건이 겹칠 수 있다. "
+                "yaw 단독은 순간 각속도와 기울기를 포함한 나머지 조건을 모두 통과한 경우다.",
+                "",
+                "| iter | 조정 표본 | yaw RMS / 평균의 절댓값 / yaw 단독 % | 관절 범위 / 속도 / 관절과 yaw 동시 % |",
+                "|---|---:|---:|---:|",
+                *blockers,
+            ]
+            if blockers
+            else []
+        ),
+        "",
+        f"### {version} 액터 민감도",
+        "",
+        "보조 손실 표본은 PPO epoch 반복을 포함한다. 가중 MSE는 계수 적용 전이다. "
+        "평균 행동 변화는 같은 상태·제어권의 롤아웃 내 인접 스텝만, KL은 활성 축당 평균을 표시한다.",
+        "",
+        "| iter | 상태 | 표본 | 교란 MSE | 가중 MSE | 평균 행동 변화 RMS | KL 다리/바퀴 |",
+        "|---|---|---:|---:|---:|---:|---:|",
+        *policy,
+        "",
+        f"### {version} 방향별 회전",
+        "",
+        "명령 방향별 시간 평균이며 지형·속도 분포를 맞춘 대칭 검사는 별도 평가한다.",
+        "",
+        "| iter | 회전 | 표본 | Roll / HipX FL·FR·HL·HR 각도 ° | yaw RMSE rad/s |",
+        "|---|---|---:|---:|---:|",
+        *turns,
+    ]
 
 
 def _stop_progress(scalars, final_iteration):
@@ -605,11 +788,7 @@ def _stop_progress(scalars, final_iteration):
     if any(key.endswith("/outside_fraction") for key in raw):
         lines += [
             "",
-            "### V22 회전 자세와 이후 정지"
-            if "V22/Events/recovery" in scalars
-            else (
-                "### V21 회전 자세와 이후 정지" if "V21/Events/recovery" in scalars else "### V20 회전 자세와 이후 정지"
-            ),
+            f"### V{max(20, _event_revision(scalars))} 회전 자세와 이후 정지",
             "",
             "간격과 어긋남은 몸통 x축에서 측정한 평균값이다. 경계 이탈은 네 조건 중 하나라도 벗어난 표본의 비율이다. "
             "정지 건수는 직전 명령으로 분류한다. 최초 진입 시간은 진입한 경우에 한한다. 초기 이탈은 Holding 진입 후 "
@@ -646,11 +825,23 @@ def _stop_progress(scalars, final_iteration):
 
 def _summary(metadata, metrics, curve, scalars, coverage=None):
     entries = metrics["metrics"]
+    window = (metadata.get("training_provenance") or {}).get("diagnostic_window_iterations", 1)
     fmt = lambda v: "미기록" if v is None else f"{v:.6g}"  # noqa: E731
     lines = [
         f"# {metadata['experiment']} / {metadata['run']}",
         "",
         f"- Task: `{metadata['task']}`",
+        *(
+            [f"- 다리 12축의 고정 Kd는 {metadata['fixed_leg_kd']:g}이며 모터 강도 배율은 별도 설정이다."]
+            if metadata.get("fixed_leg_kd") is not None
+            else []
+        ),
+        *(
+            [f"- {'보행' if metadata.get('stage2_revision') else '이동'} 중 무릎 굽힘이 "
+             f"{metadata['knee_onset_deg']:g}° 미만이면 자세 비용이 증가한다."]
+            if metadata.get("knee_onset_deg") is not None
+            else []
+        ),
         f"- 상태: **{metadata['status']}** ({metadata['status_evidence']})",
         f"- seed: {metadata['seed']}; 최종 iteration: {metrics['final_iteration']} (0부터 시작)",
         "- 범위: 학습 로그 요약. 고정 조건 평가와 수동 재생 관찰은 이 보고서에서 수행하지 않았습니다.",
@@ -664,6 +855,14 @@ def _summary(metadata, metrics, curve, scalars, coverage=None):
         "`Episode_Reward/*`는 가중 누적 보상을 최대 에피소드 시간으로 나눈 값입니다.",
         "`Train/mean_reward`는 최근 종료 에피소드의 누적 보상 통계입니다.",
         "`Episode_Termination/*`는 환경별 마지막 종료 원인의 평균입니다. 구간의 실제 종료 건수는 별도로 집계합니다.",
+        *(
+            [
+                f"상세 센서 지표와 보행·형상 카운터는 최대 {window}회씩 묶어 마지막 회차에 기록합니다. "
+                "Overview와 PPO, 반전 사례는 매회 기록합니다. 상세 지표의 구간별 비교에는 아래 표를 사용하세요."
+            ]
+            if window > 1
+            else []
+        ),
         "",
         "## 주요 결과",
         "",
@@ -708,9 +907,25 @@ def _summary(metadata, metrics, curve, scalars, coverage=None):
         lines.append(
             f"- optimizer 복원 `{init['optimizer_restored']}`, 시작 학습률 `{init['initial_learning_rate']:.6g}`"
         )
-    lines += _v19_progress(scalars)
-    lines += _stop_progress(scalars, metrics["final_iteration"])
+    if metadata.get("stage2_revision"):
+        from .stage2_report import progress
+
+        lines += progress(scalars)
+        # Reuse the existing V28 event report without renaming TensorBoard tags.
+        legacy = {key.replace("Stage2/", "V28/", 1): rows for key, rows in scalars.items()}
+        common = _v19_progress(legacy) + _stop_progress(legacy, metrics["final_iteration"])
+        lines += [line.replace("V28 ", "Stage2 ") for line in common]
+    else:
+        lines += _v19_progress(scalars)
+        lines += _stop_progress(scalars, metrics["final_iteration"])
     if coverage is not None:
+        if metadata.get("stage2_revision"):
+            coverage = [
+                line.replace("V28 ", "Stage2 ")
+                .replace("주행 전용", "이동 전용")
+                .replace("주행 후 정지", "이동 후 정지")
+                for line in coverage
+            ]
         return "\n".join([*lines, *coverage, ""])
     lines += [
         "",
@@ -788,6 +1003,14 @@ def export_training_report(run_dir, *, root=None, output=None, status=None, expe
             "contact_wheel_speed": "radius * relative wheel joint speed; not measured contact slip",
         },
     }
+    if env_cfg.get("stage2_revision"):
+        metadata["stage2_revision"] = env_cfg["stage2_revision"]
+        metadata["revision"] = f"Stage2V{env_cfg['stage2_revision']}"
+    if env_cfg.get("stage1_revision") == "28":
+        metadata["fixed_leg_kd"] = float(env_cfg["fixed_leg_kd"])
+        posture = env_cfg.get("rewards", {}).get("posture", {}).get("params", {})
+        if "knee_onset_rad" in posture:
+            metadata["knee_onset_deg"] = math.degrees(float(posture["knee_onset_rad"]))
     metrics = _metrics(scalars, final_iteration, 500)
     tags, rows = _curve(scalars, final_iteration, 50)
     output = Path(output) if output else root / "docs/experiments" / run_dir.parent.name / run_dir.name
@@ -834,6 +1057,7 @@ def training_report_session(runner, num_learning_iterations):
             "source": source_provenance(root),
             "argv": sys.argv,
             "start_iteration": runner.current_learning_iteration,
+            "diagnostic_window_iterations": getattr(logger, "detail_period", 1),
             "expected_final_iteration": expected_final,
             "policy_initialization": getattr(runner, "actor_initialization", None),
             "resume": getattr(runner, "resume_info", None),
@@ -849,6 +1073,8 @@ def training_report_session(runner, num_learning_iterations):
         raise
     finally:
         try:
+            if callable(drain := getattr(logger, "flush_diagnostics", None)):
+                drain()
             if callable(flush := getattr(logger.writer, "flush", None)):
                 flush()
             arguments = {} if coverage is None else {"coverage": coverage.report()}
@@ -858,3 +1084,352 @@ def training_report_session(runner, num_learning_iterations):
             print(f"공유용 학습 요약 저장: {output}")
         except Exception as error:
             warnings.warn(f"학습 요약 저장 실패(원본 로그는 유지): {error}", RuntimeWarning, stacklevel=2)
+
+
+def _motion_progress(series, windows, version="V25"):
+    from .drive_diagnostics import JOINTS, MODES, TURN_GROUPS
+
+    flips, turns, walks, axes = [], [], [], []
+    contexts, examples, strides, hips, supports, lateral = [], [], [], [], [], []
+    exposures, restarts = [], []
+    gait_legs, knee_bins, knee_extension = [], [], []
+    for first, last in windows:
+        label = f"{first}–{last}"
+        values = {
+            k.split("/")[-1]: sum(x for i, x in points.items() if first <= i <= last)
+            for k, points in series.items()
+            if k.startswith(version + "/Events/")
+        }
+
+        def ratio(key, n, scale=1, root=False, data=values):
+            if not data.get(n) or key not in data:
+                return "—"
+            x = data[key] / data[n]
+            return f"{(math.sqrt(max(0, x)) if root else x) * scale:.4g}"
+
+        if version == "V28" and "V28/Events/knee_move_frames" in series:
+            frames = "knee_move_frames"
+            count = f"{values[frames]:,.0f}" if frames in values else "—"
+            fractions = [ratio(f"knee_below_{leg}", frames, 100) for leg in ("fl", "fr", "hl", "hr")]
+            cost = ratio("knee_extra_sum", frames)
+            knee_extension.append(f"| {label} | {count} | " + " | ".join([*fractions, cost]) + " |")
+
+        for direction in ("forward", "backward"):
+            base = f"gait_leg_{direction}_"
+            if base + "fl_frames" not in values:
+                continue
+
+            def legs(key, divisor=None, scale=1, root=False, base=base, data=values, ratio=ratio):
+                cells = []
+                for leg in ("fl", "fr", "hl", "hr"):
+                    p = base + leg + "_"
+                    if divisor is None:
+                        cells.append(f"{data[p + key]:.0f}" if p + key in data else "—")
+                    else:
+                        cells.append(ratio(p + key, p + divisor, scale, root))
+                return " / ".join(cells)
+
+            gait_legs.append(
+                f"| {label} | {direction} | {legs('cycles')} | {legs('valid')} | {legs('peak', 'valid', 100)} | "
+                f"{legs('low', 'valid', 100)} | {legs('free', 'swing', 100)} | {legs('outward', 'frames', 100)} | "
+                f"{legs('hipx', 'frames', 180 / math.pi)} | {legs('knee_abs', 'frames', 180 / math.pi)} | "
+                f"{legs('hipx_sq', 'frames', root=True)} |"
+            )
+
+        if "knee_bin_hl_high_open_ticks" in values:
+            for leg in ("hl", "hr"):
+                cells = []
+                for name in ("low_bent", "low_open", "high_bent", "high_open"):
+                    p = f"knee_bin_{leg}_{name}_"
+                    if p + "ticks" not in values or p + "hits" not in values:
+                        cells.append("—")
+                        continue
+                    cells.append(
+                        f"{values[p + 'hits']:.0f}/{values[p + 'ticks']:.0f} ({ratio(p + 'hits', p + 'ticks', 1e6)})"
+                    )
+                knee_bins.append(f"| {label} | {leg.upper()} | " + " | ".join(cells) + " |")
+
+        if "exposure_reset" in values:
+
+            def rates_for(names):
+                return " / ".join(ratio("reversals_" + k, "exposure_" + k, 1e6) for k in names.split())
+
+            exposures.append(
+                f"| {label} | {rates_for('reset running')} | {rates_for('touchdown liftoff')} | "
+                f"{rates_for('swing swing_free')} | {rates_for('kp_low kp_high')} | {rates_for('kd_low kd_high')} | "
+                f"{rates_for('lag0 lag5 lag10 lag15 lag20 lag25')} |"
+            )
+            restarts.append(
+                f"| {label} | {values['reset_zero_leg_target']:.0f} | "
+                f"{values['reversals_reset']:.0f} / {values['reversals_running']:.0f} | "
+                f"{values['restart_wheel_count']:.0f} / {ratio('restart_wheel_jump_sum', 'restart_wheel_count')} | "
+                f"{values['restart_full_count']:.0f} / {ratio('restart_full_jump_sum', 'restart_full_count')} |"
+            )
+        if "flip_fixed" in values:
+            rates = " / ".join(ratio("flip_" + k, "ticks_" + k, 1e6 / 12) for k in MODES)
+            names = ("fixed", "repeat", "transition", "contact")
+            totals = " / ".join(str(round(values["flip_" + k])) for k in names)
+            flips.append(f"| {label} | {rates} | {totals} |")
+            by_axis = [str(round(values["flip_" + key])) for key in JOINTS]
+            axes.append(f"| {label} | " + " | ".join(" / ".join(by_axis[j : j + 3]) for j in range(0, 12, 3)) + " |")
+            if "flip_context_p_abs" in values:
+                n = "large_torque_flips"
+
+                def context(keys, scale=1):
+                    return " / ".join(ratio("flip_context_" + k, "large_torque_flips", scale) for k in keys.split())
+
+                contexts.append(
+                    f"| {label} | {values.get(n, 0):.0f} | {context('p_abs d_abs qd_abs')} | "
+                    f"{context('d_larger clipped loaded', 100)} | {context('delay_ms kp kd strength')} | "
+                    f"{context('flat rough slope mixed unknown', 100)} |"
+                )
+                prefix = version + "/Events/flip_example_"
+                jumps = series.get(prefix + "jump", {})
+                it = max((i for i in jumps if first <= i <= last), key=jumps.get, default=None)
+                if it is not None:
+
+                    def sample(keys, prefix=prefix, it=it):
+                        return " / ".join(f"{series.get(prefix + k, {}).get(it, math.nan):.4g}" for k in keys.split())
+
+                    idx = series.get(prefix + "axis", {}).get(it)
+                    axis = JOINTS[int(idx)] if idx is not None and 0 <= idx < len(JOINTS) else "—"
+                    examples.append(
+                        f"| {it} | {axis} | {sample('before after')} | {sample('p d qd target_delta')} | "
+                        f"{sample('delay_ms kp kd strength')} | {sample('surface loaded clipped mode')} |"
+                    )
+        for turn in TURN_GROUPS:
+            prefix = "shape_" + turn + "_"
+            n = prefix + "frames"
+            if not values.get(n):
+                continue
+            sizes = " / ".join(ratio(prefix + name, n, 100) for name in ("front", "rear"))
+            rates = " / ".join(ratio(prefix + name, n, 100) for name in ("span", "skew", "width", "three_or_fewer"))
+            errors = " / ".join(ratio(prefix + name, n, root=True) for name in ("vx_sq", "yaw_sq", "hipx_sq"))
+            turns.append(
+                f"| {label} | {turn} | {values[n]:.0f} | {sizes} | {rates} | {errors} | "
+                f"{ratio(prefix + 'roll_sq', n, 180 / math.pi, True)} |"
+            )
+            if prefix + "fl_sq" in values:
+                cols = " / ".join(ratio(prefix + k + "_sq", n, root=True) for k in ("fl", "fr", "hl", "hr"))
+                hips.append(f"| {label} | {turn} | {cols} |")
+            buckets = [prefix + key + i for key in ("contact", "loaded") for i in ("4", "3", "_le2")]
+            if all(key in values for key in buckets):
+                counts = [values[key] for key in buckets]
+                total = sum(counts[:3])
+                if total == sum(counts[3:]):
+                    shares = [f"{100 * x / total:.2f}" if total else "—" for x in counts]
+                    supports.append(
+                        f"| {label} | {turn} | {total:.0f} | {' / '.join(shares[:3])} | {' / '.join(shares[3:])} |"
+                    )
+        for direction in ("forward", "backward"):
+            prefix = f"stride_{direction}_"
+            n = prefix + "frames"
+            if not values.get(n):
+                continue
+            legs = " / ".join(ratio(prefix + k + "_sweep", prefix + k + "_n", 100) for k in ("fl", "fr", "hl", "hr"))
+            strides.append(
+                f"| {label} | {direction} | {ratio(prefix + 'cmd', n)} / {ratio(prefix + 'actual', n)} | "
+                f"{ratio(prefix + 'pitch_sq', n, 180 / math.pi, True)} | {legs} | "
+                f"{ratio(prefix + 'absolute', prefix + 'loaded')} / {ratio(prefix + 'slip', prefix + 'slip_n')} | "
+                f"{ratio(prefix + 'slip_n', prefix + 'loaded', 100)} |"
+            )
+        for side in ("left", "right"):
+            prefix = f"lateral_{side}_"
+            n = prefix + "frames"
+            if values.get(n):
+                lateral.append(
+                    f"| {label} | {side} | {values[n]:.0f} | {ratio(prefix + 'command', n)} / "
+                    f"{ratio(prefix + 'actual', n)} | {ratio(prefix + 'error_sq', n, root=True)} | "
+                    f"{ratio(prefix + 'vx_sq', n, root=True)} | {ratio(prefix + 'yaw_sq', n, root=True)} | "
+                    f"{ratio(prefix + 'hipx_sq', n, root=True)} |"
+                )
+        if "walk_frames" in values:
+            cells = [
+                ratio("walk_" + a, "walk_" + b, scale)
+                for a, b, scale in (
+                    ("loaded", "support", 100),
+                    ("free", "swing", 100),
+                    ("diagonal_match", "diagonal", 100),
+                    ("spin", "loaded", 1),
+                    ("speed", "loaded", 1),
+                    ("clearance", "clearance_n", 100),
+                    ("stopping_swing", "stopping", 100),
+                )
+            ]
+            walks.append(f"| {label} | " + " | ".join(cells) + f" | {ratio('walk_vy_sq', 'walk_frames', root=True)} |")
+    lines = []
+    if gait_legs:
+        lines += [
+            "",
+            f"### {version} 직선 보행 다리별 비교",
+            "",
+            "FL / FR / HL / HR 순서. 전후진별 보행 진폭 0.999 이상에서 집계한다. "
+            "계획 스윙의 처음과 끝을 모두 관측하고 전후진 명령이 일정할 때만 한 주기로 센다. "
+            "스윙 내내 지면 근사값이 유효한 주기만 최고 높이 평균과 3 cm 미만 비율에 포함한다. "
+            "비접촉은 전체 계획 스윙 표본 기준이다. 자세와 토크는 지지·스윙 전체, 바깥 변위는 기본 자세 대비다.",
+            "",
+            "| iter | 방향 | 주기 | 높이 유효 주기 | 최고 높이 cm | 낮은 주기 % | 비접촉 % | "
+            "바깥 변위 cm | HipX ° | 무릎 절댓값 ° | HipX RMS Nm |",
+            "|---|---|---|---|---|---|---|---|---|---|---|",
+            *gait_legs,
+        ]
+    if knee_extension:
+        lines += [
+            "",
+            f"### {version} 이동 중 무릎 굽힘과 자세 비용",
+            "",
+            "50 Hz 이동 표본에서 다리별 굽힘이 설정 문턱보다 작은 비율을 계산했다. "
+            "추가 비용은 기존 posture에 포함된 네 다리의 비용 합계를 이동 표본 수로 나눈 양수 값이다. "
+            "별도 보상 항으로 합산하지 않는다.",
+            "",
+            "| iter | 이동 표본 수 | FL % | FR % | HL % | HR % | 표본당 추가 자세 비용 |",
+            "|---|---:|---:|---:|---:|---:|---:|",
+            *knee_extension,
+        ]
+    if knee_bins:
+        lines += [
+            "",
+            f"### {version} 이동 중 비접촉 스윙의 뒷무릎 반전",
+            "",
+            "반전 수/200 Hz 표본 수 (100만 표본당 반전 수). 리셋 첫 정책 주기는 제외한다. "
+            "스윙과 비접촉은 직전 50 Hz 관측 기준이다. Kd 1.70 이상과 무릎각 절댓값 45° 미만을 "
+            "각각 높은 감쇠와 편 무릎으로 분류한다. 두 경계는 진단용이며 원인을 확정하지 않는다.",
+            "",
+            "| iter | 다리 | 낮은 Kd·굽힘 | 낮은 Kd·펴짐 | 높은 Kd·굽힘 | 높은 Kd·펴짐 |",
+            "|---|---|---|---|---|---|",
+            *knee_bins,
+        ]
+    if flips:
+        lines += [
+            "",
+            f"### {version} 다리 토크 반전",
+            "",
+            "각 축 양쪽 표본이 모두 20 Nm를 넘는 부호 반전을 200 Hz에서 센다. "
+            "모드별 100만 축 표본당 횟수와 중복 가능한 상황별 건수다. "
+            "목표 유지 기준은 전달된 각 변화 1e-5 rad 이하다. "
+            "연속은 바로 다음 틱의 반복이며 전환과 같은 다리 접촉 시작은 감지 후 20 ms 구간이다.",
+            "",
+            "| iter | 이동 / 감속 / 바퀴 / 회복 / 전체 | 목표 유지 / 연속 / 전환 / 접촉 |",
+            "|---|---|---|",
+            *flips,
+            "",
+            "| iter | FL HipX / HipY / Knee | FR | HL | HR |",
+            "|---|---|---|---|---|",
+            *axes,
+        ]
+    if exposures:
+        lines += [
+            "",
+            f"### {version} 반전 빈도와 재출발",
+            "",
+            "각 조건에서 관측한 다리 관절 100만 표본당 반전 수다. 표본이 없으면 —로 표시한다. "
+            "리셋 직후는 첫 정책 주기 20 ms다. 접촉 전환은 직전 50 Hz 표본을 기준으로 하며 스윙은 보행 위상 기준이다. "
+            "각 조건은 중복될 수 있다. 게인은 해당 관절의 명목값과 비교한다.",
+            "",
+            "| iter | 리셋 직후 / 이후 | 접촉 시작 / 끝 | 스윙 전체 / 비접촉 | Kp 미만 / 이상 | Kd 미만 / 이상 | "
+            "지연 0 / 5 / 10 / 15 / 20 / 25 ms |",
+            "|---|---|---|---|---|---|---|",
+            *exposures,
+            "",
+            "첫 목표 0은 리셋 후 첫 PD 목표 12축이 모두 0인 환경 수다. 재출발은 잠금에서 이동 명령으로 바뀐 "
+            "첫 20 ms 안에 12축에서 발생한 최대 인접 토크 변화량의 사건별 평균이다.",
+            "",
+            "| iter | 첫 목표 0 | 반전 직후 / 이후 건수 | 바퀴 잠금 출발 수 / Nm | 전체 잠금 출발 수 / Nm |",
+            "|---|---:|---:|---:|---:|",
+            *restarts,
+        ]
+    if contexts:
+        lines += [
+            "",
+            f"### {version} 큰 반전 발생 시점",
+            "",
+            "반전된 축 표본만 집계한다. P·D는 제한 전, 전후 토크는 적용값이다. 지지와 지면은 직전 50 Hz 관측이다.",
+            "",
+            "| iter | 건수 | 평균 절댓값 P / D Nm / 속도 rad/s | D 우세 / 포화 / 지지 % | "
+            "평균 지연 ms / Kp / Kd / 강도 | 평탄 / 요철 / 경사 / 혼합 / 미판정 % |",
+            "|---|---|---|---|---|---|",
+            *contexts,
+        ]
+    if examples:
+        lines += [
+            "",
+            "구간별 적용 토크 변화가 가장 컸던 한 사례다. "
+            "지면 0~4는 위 표 순서, 모드 0~4는 이동·감속·바퀴·회복·전체 순서다.",
+            "",
+            "| iter | 관절 | 전 / 후 Nm | P / D / 속도 rad/s / 목표각 증분 rad | "
+            "지연 ms / Kp / Kd / 강도 | 지면 / 지지 / 포화 / 모드 |",
+            "|---|---|---|---|---|---|",
+            *examples,
+        ]
+    if hips:
+        lines += [
+            "",
+            f"### {version} 회전 관절 부하",
+            "",
+            "| iter | 방향 | HipX RMS Nm FL / FR / HL / HR |",
+            "|---|---|---|",
+            *hips,
+        ]
+    if supports:
+        lines += [
+            "",
+            f"### {version} Drive 회전 지지",
+            "",
+            "접촉은 힘의 크기 3 N 초과, 하중은 수직력 기준 이상인 바퀴 수다. "
+            "기본 하중 기준은 8 N이며 보상은 그 아래에서도 연속적으로 변한다.",
+            "",
+            "| iter | 방향 | 유효 표본 | 접촉 4 / 3 / 2점 이하 % | 하중 4 / 3 / 2점 이하 % |",
+            "|---|---|---|---|---|",
+            *supports,
+        ]
+    if strides:
+        lines += [
+            "",
+            f"### {version} 직진 보행",
+            "",
+            "진폭이 정착한 직진에서 연속된 지지 위상의 첫 표본과 마지막 표본 사이 이동을 센다. "
+            "추진 방향이 양수다. 미끄러짐은 평면 근사가 유효한 지지 접촉만 쓴다.",
+            "",
+            "| iter | 방향 | 명령 / 실제 m/s | Pitch RMS ° | 상대 이동 cm FL / FR / HL / HR | "
+            "절대 축 구름 / 근사 미끄러짐 m/s | 미끄러짐 평가 비율 % |",
+            "|---|---|---|---|---|---|---|",
+            *strides,
+        ]
+    if lateral:
+        lines += [
+            "",
+            f"### {version} 순수 횡이동",
+            "",
+            "전후진과 회전 명령이 모두 0인 횡이동 구간이다. 출발을 포함하고 정지 명령 이후는 제외한다.",
+            "",
+            "| iter | 방향 | 표본 | vy 명령 / 실제 m/s | vy RMSE m/s | vx RMS m/s | yaw RMS rad/s | HipX RMS Nm |",
+            "|---|---|---|---|---|---|---|---|",
+            *lateral,
+        ]
+    if turns:
+        lines += [
+            "",
+            f"### {version} 방향별 형상",
+            "",
+            "몸통 좌표계에서 전후 간격 36 cm 미만, 어긋남 8 cm 초과와 폭 경계 이탈을 개별 집계한다. "
+            "보행의 접촉 수는 트롯 위상과 함께 해석한다.",
+            "",
+            "| iter | 명령 | 표본 | 앞 / 뒤 폭 cm | 간격 / 어긋남 / 폭 이탈 / 3점 이하 % | "
+            "vx / yaw 오차 및 HipX 토크 RMS | Roll RMS ° |",
+            "|---|---|---|---|---|---|---|",
+            *turns,
+        ]
+    if walks:
+        lines += [
+            "",
+            f"### {version} 트롯",
+            "",
+            "지지 중 구름은 종아리 기준 바퀴 관절속도에 반지름을 곱한 값이다. 바퀴 중심 속도와 함께 본다. "
+            "대각 일치는 스윙이 있는 표본에서 네 다리 접촉이 모두 위상과 맞는 비율이다.",
+            "",
+            "| iter | 지지 접촉 % | 스윙 비접촉 % | 대각 일치 % | 지지 구름 m/s | "
+            "지지 중심 m/s | 스윙 간극 cm | 정지 이행 중 스윙 % | vy RMSE m/s |",
+            "|---|---|---|---|---|---|---|---|---|",
+            *walks,
+        ]
+    return lines

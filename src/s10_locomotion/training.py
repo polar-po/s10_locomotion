@@ -285,7 +285,7 @@ def _initialize_posture_teacher(runner, checkpoint, *, target_revision, source_r
 def create_training_runner(env, agent_cfg, log_dir=None):
     from isaaclab_rl.rsl_rl import create_rsl_rl_runner
 
-    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22):
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         from s10_locomotion.baseline_runner import SensorHistoryRunner
 
         source = getattr(agent_cfg, "initial_v19_checkpoint", None)
@@ -385,7 +385,7 @@ class S10PlaybackRunner(OnPolicyRunner):
 def create_playback_runner(env, agent_cfg, log_dir=None):
     from isaaclab_rl.rsl_rl import create_rsl_rl_runner
 
-    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22):
+    if getattr(env.unwrapped.cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         from s10_locomotion.baseline_runner import SensorHistoryPlaybackRunner
 
         return SensorHistoryPlaybackRunner(env, to_dict(agent_cfg), log_dir=log_dir, device=agent_cfg.device)
@@ -451,14 +451,43 @@ def v19_training_args(argv):
             "Research-S10-Stage1V20-Drive",
             "Research-S10-Stage1V21-Drive",
             "Research-S10-Stage1V22-Drive",
+            "Research-S10-Stage1V23-Drive",
+            "Research-S10-Stage1V24-Drive",
+            "Research-S10-Stage1V25-Drive",
+            "Research-S10-Stage1V25-Walk",
+            "Research-S10-Stage1V26-Drive",
+            "Research-S10-Stage1V26-Walk",
+            "Research-S10-Stage1V27-Walk",
+            "Research-S10-Stage1V28-Walk",
+            "Research-S10-Stage2V1-Unified",
         )
         or "--help" in argv
     ):
         return result
     overrides = dict(item.split("=", 1) for item in extra if "=" in item)
+    for key, value in overrides.items():
+        if key.lstrip("+") in ("env.stage1_revision", "env.stage2_revision") and (
+            args.task == "Research-S10-Stage2V1-Unified" or key.lstrip("+") == "env.stage2_revision"
+        ):
+            raise ValueError("Select Stage2 with --task Research-S10-Stage2V1-Unified, without revision overrides.")
+        if key.lstrip("+") == "env.stage1_revision" and (args.task == "Research-S10-Stage1V28-Walk" or value == "28"):
+            raise ValueError("Select V28 with --task Research-S10-Stage1V28-Walk, without env.stage1_revision.")
     source = overrides.get("agent.initial_v19_checkpoint") not in (None, "", "null")
-    if args.task in ("Research-S10-Stage1V20-Drive", "Research-S10-Stage1V21-Drive", "Research-S10-Stage1V22-Drive"):
-        version = args.task.split("Stage1")[-1].split("-")[0]
+    if args.task in (
+        "Research-S10-Stage1V20-Drive",
+        "Research-S10-Stage1V21-Drive",
+        "Research-S10-Stage1V22-Drive",
+        "Research-S10-Stage1V23-Drive",
+        "Research-S10-Stage1V24-Drive",
+        "Research-S10-Stage1V25-Drive",
+        "Research-S10-Stage1V25-Walk",
+        "Research-S10-Stage1V26-Drive",
+        "Research-S10-Stage1V26-Walk",
+        "Research-S10-Stage1V27-Walk",
+        "Research-S10-Stage1V28-Walk",
+        "Research-S10-Stage2V1-Unified",
+    ):
+        version = args.task.split("-")[2].removeprefix("Stage1")
         if source:
             raise ValueError(f"{version} requires a fresh policy or a matching {version} resume checkpoint.")
         if overrides.get("env.balanced_training", "true").lower() != "true":

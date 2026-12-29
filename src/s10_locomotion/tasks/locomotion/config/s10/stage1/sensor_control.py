@@ -24,6 +24,10 @@ def tensor(value):
 class SensorControlCommand(CommandTerm):
     stop_training = False
 
+    @staticmethod
+    def _first_entry_rule(env_cfg):
+        return "window" if getattr(env_cfg, "walk_entry_window", False) else "original"
+
     def __init__(self, cfg, env):
         env.cfg.validate_control_contract()
         super().__init__(cfg, env)
@@ -38,7 +42,12 @@ class SensorControlCommand(CommandTerm):
         )[0]
         q = tensor(self.robot.data.joint_pos)[:, self.wheel_joint_ids]
         self.controller = make_wheel_reference_controller(
-            q, env.cfg.sim.dt, cfg.reference_delay_s, cfg.stop_profile, cfg.transition_rule
+            q,
+            env.cfg.sim.dt,
+            cfg.reference_delay_s,
+            cfg.stop_profile,
+            cfg.transition_rule,
+            first_entry=self._first_entry_rule(env.cfg),
         )
         self.gait = CommandGait(
             q,
@@ -48,6 +57,7 @@ class SensorControlCommand(CommandTerm):
             cfg.gait_transition_time,
             cfg.confirmed_rest_time,
         )
+        self.rate_history = {}
         self.requested = q.new_zeros((env.num_envs, 3))
         self.vel_command_b = self.requested.clone()
         self.stop = torch.ones(env.num_envs, dtype=torch.bool, device=env.device)
@@ -70,7 +80,7 @@ class SensorControlCommand(CommandTerm):
         }
         terrain_names, self._diagnostic_terrain_columns = terrain_labels(env)
         turn_bounds = None
-        if getattr(env.cfg, "stage1_revision", None) in (20, 21, 22):
+        if getattr(env.cfg, "stage1_revision", None) in (20, 21, 22, 23, 24, 25, 26, 27, 28):
             bounds = env.cfg.rewards.turn_geometry.params
             turn_bounds = (bounds["min_span_m"], bounds["max_skew_m"])
         self.diagnostics = SensorMetrics(
@@ -79,15 +89,17 @@ class SensorControlCommand(CommandTerm):
             posture_detail=getattr(env.cfg, "posture_diagnostics", False),
             stop_training=self.stop_training,
             turn_bounds=turn_bounds,
+            walking=cfg.walking,
         )
 
-        if getattr(env.cfg, "stage1_revision", None) in (21, 22):
-            from .full_holding import FullHolding
+        if getattr(env.cfg, "stage1_revision", None) in (21, 22, 23, 24, 25, 26, 27, 28):
+            from .full_holding import FullHolding, LoadAwareFullHolding
 
-            self.full_hold = FullHolding(q, env.step_dt, env.cfg.full_hold)
+            latch = LoadAwareFullHolding if env.cfg.stage1_revision in (23, 24, 25, 26, 27, 28) else FullHolding
+            self.full_hold = latch(q, env.step_dt, env.cfg.full_hold)
             self.diagnostics.full_detail = True
             self.diagnostics.revision = env.cfg.stage1_revision
-            self.full_hold.smooth_enabled = env.cfg.stage1_revision == 22
+            self.full_hold.smooth_enabled = env.cfg.stage1_revision in (22, 23, 24, 25, 26, 27, 28)
 
     @property
     def command(self):
@@ -154,14 +166,38 @@ class SensorControlCommand(CommandTerm):
     def _update_command(self):
         self.vel_command_b.copy_(effective_stop_command(self.requested))
         self.stop.copy_(stopped(self.vel_command_b))
-        dt = self._env.step_dt
+        self._advance_sensor_control()
+
+    def _update_gait(self, dt):
         if self.cfg.walking:
             self.gait.update(self.command, self.stop, dt)
+
+    def _advance_sensor_control(self):
+        dt = self._env.step_dt
+        self._update_gait(dt)
         data = self.robot.data
         previous_state = self.controller.state.clone()
         previous_exit_age = self.controller.exit_age
         gyro = tensor(data.root_ang_vel_b)
         angles = roll_pitch(data)
+        leg_velocity = tensor(data.joint_vel)[:, self.leg_ids]
+        leg_position = tensor(data.joint_pos)[:, self.leg_ids]
+        wheels = tensor(data.joint_pos)[:, self.wheel_joint_ids]
+        guard_scale = getattr(self, "guard_noise_scale", 0.0)
+        if guard_scale:
+            # Evaluation-only stress, independent of the actor noise stream.
+            # Keep actual PD feedback and the capture reference unchanged.
+            if not hasattr(self, "_guard_rng"):
+                self._guard_rng = torch.Generator(device=gyro.device).manual_seed(self._env.cfg.seed + 29)
+
+            def noisy(x, amplitude):
+                return x + torch.empty_like(x).uniform_(-amplitude, amplitude, generator=self._guard_rng) * guard_scale
+
+            gyro = noisy(gyro, 0.2)
+            angles = noisy(angles, 0.05)
+            leg_position = noisy(leg_position, 0.01)
+            leg_velocity = noisy(leg_velocity, 1.5)
+            wheels = noisy(wheels, 0.01)
         exit_flags = self.controller.recovery_guard_flags(
             tensor(data.joint_pos)[:, self.wheel_joint_ids],
             tensor(data.joint_vel)[:, self.wheel_joint_ids],
@@ -180,7 +216,7 @@ class SensorControlCommand(CommandTerm):
             gait_settled=self.gait_amplitude <= 0,
             q=tensor(data.joint_pos)[:, self.wheel_joint_ids],
             wheel_velocity=tensor(data.joint_vel)[:, self.wheel_joint_ids],
-            leg_velocity=tensor(data.joint_vel)[:, self.leg_ids],
+            leg_velocity=leg_velocity,
             gyro=gyro,
             roll_pitch=angles,
             dt=dt,
@@ -191,12 +227,12 @@ class SensorControlCommand(CommandTerm):
                 h.advance(
                     previous_state == self.controller.HOLDING,
                     self.controller.holding,
-                    tensor(data.joint_pos)[:, self.leg_ids],
+                    leg_position,
                     h.leg_action.applied_target,
                     gyro=gyro,
-                    leg_velocity=tensor(data.joint_vel)[:, self.leg_ids],
+                    leg_velocity=leg_velocity,
                     roll_pitch=angles,
-                    wheels=tensor(data.joint_pos)[:, self.wheel_joint_ids],
+                    wheels=wheels,
                 )
         settled = self.stop & (self.gait_amplitude <= 0)
         self._settle_age = torch.where(settled, self._settle_age + dt, 0.0)
@@ -253,6 +289,8 @@ class SensorControlCommand(CommandTerm):
         extras.update(diagnostic_extras)
         self.controller.reset(ids, tensor(self.robot.data.joint_pos)[ids][:, self.wheel_joint_ids])
         self.gait.reset(ids)
+        for _, previous, _ in self.rate_history.values():
+            previous[ids] = False
         if hasattr(self, "full_hold"):
             self.full_hold.reset(ids)
         self.commanded_distance[ids] = 0
@@ -413,7 +451,7 @@ def applied_last_action(env):
     manager = env.action_manager
     result = manager.action.clone()
     result[:, wheel_action_slice(manager)] = manager.get_term("wheel").raw_actions
-    if getattr(env.cfg, "stage1_revision", None) in (21, 22):
+    if getattr(env.cfg, "stage1_revision", None) in (21, 22, 23, 24, 25, 26, 27, 28):
         result[:, :12] = manager.get_term("joint_pos").raw_actions
     return result
 
@@ -426,7 +464,12 @@ class HoldingWheelAction(RelativeWheelAction):
         # Latch at action processing, before the command advances to its next state.
         self.held = torch.zeros_like(self._valid)
         self.previously_held = torch.zeros_like(self._valid)
-        self.holding_handover = HoldingWheelHandover(self._processed_actions, env.cfg.sim.dt, cfg.holding_blend_s)
+        self.holding_handover = HoldingWheelHandover(
+            self._processed_actions,
+            env.cfg.sim.dt,
+            cfg.holding_blend_s,
+            quintic=getattr(env.cfg, "stage1_revision", 0) in (23, 24, 25, 26, 27, 28),
+        )
 
     @property
     def applied_position_target(self):

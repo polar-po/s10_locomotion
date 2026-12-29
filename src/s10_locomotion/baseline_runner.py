@@ -49,11 +49,16 @@ class PhaseScaledActor(MLPModel):
         return self._active_sum(self.distribution._distribution.entropy())
 
     def get_kl_divergence(self, old_params, new_params):
-        kl = self._active_sum(torch.distributions.kl_divergence(Normal(*old_params), Normal(*new_params)))
+        components = torch.distributions.kl_divergence(Normal(*old_params), Normal(*new_params))
+        kl = self._active_sum(components)
         if self.phase_stats is not None:
             with torch.no_grad():
                 # Same minibatch and pre-step KL used by adaptive PPO. No extra network pass.
                 legs, wheels = self.action_slices
+                if getattr(self, "axis_kl", None) is not None:
+                    active = components.masked_fill(self._inactive, 0)
+                    by_group = torch.stack((active[:, legs].sum(1), active[:, wheels].sum(1)), 1)
+                    self.axis_kl.index_add_(0, self._phase.long(), by_group)
                 std = old_params[1].masked_fill(self._inactive, 0.0)
                 rows = torch.stack((torch.ones_like(kl), kl, std[:, legs].mean(1), std[:, wheels].mean(1)), 1)
                 self.phase_stats.index_add_(0, self._phase.long(), rows)
@@ -64,7 +69,22 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def _revision_name(cfg):
+    return "Stage2V1" if getattr(cfg, "stage2_revision", None) == 1 else f"V{cfg.stage1_revision}"
+
+
 def control_contract(cfg):
+    stage2 = getattr(cfg, "stage2_revision", None)
+    if stage2 is not None:
+        from .tasks.locomotion.config.s10.stage2.env_cfg_v1 import S10Stage2V1EnvCfg
+
+        if stage2 != 1 or cfg.stage1_revision != 28 or not isinstance(cfg, S10Stage2V1EnvCfg):
+            raise ValueError("Stage2 V1 requires Research-S10-Stage2V1-Unified with the V28 controller.")
+    elif cfg.stage1_revision == 28:
+        from .tasks.locomotion.config.s10.stage1.env_cfg_v28 import S10Stage1WalkV28EnvCfg
+
+        if not isinstance(cfg, S10Stage1WalkV28EnvCfg):
+            raise ValueError("V28 requires Research-S10-Stage1V28-Walk. Do not override env.stage1_revision.")
     cfg.validate_control_contract()
     model = Path(cfg.scene.robot.spawn.usd_path)
     if not model.is_file():
@@ -98,20 +118,49 @@ def control_contract(cfg):
         "observations": observations,
         "rewards": cfg.rewards.to_dict(),
     }
-    if cfg.stage1_revision in (19, 20, 21, 22):
+    if cfg.stage1_revision in (19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         from s10_locomotion.tasks.locomotion.config.s10.stage1.sensor_control import applied_last_action
 
         if cfg.observations.policy.actions.func is applied_last_action:
             contract["holding_wheel_feedback"] = "applied_v1"
-    if cfg.stage1_revision in (21, 22):
+    if cfg.stage1_revision in (21, 22, 23, 24, 25, 26, 27, 28):
         contract["full_hold"] = dict(cfg.full_hold)
-    if cfg.stage1_revision == 22:
+    if cfg.stage1_revision in (22, 23, 24, 25, 26, 27, 28):
         contract["leg_handover"] = "filtered_joint_release_v1"
+    if cfg.stage1_revision in (23, 24, 25, 26, 27, 28):
+        contract["leg_handover"] = "load_window_v1"
+        contract["wheel_handover"] = "windowed_yaw_quintic_v1"
+    if cfg.stage1_revision in (25, 26, 27, 28):
+        contract["holding_rate_tau_s"] = cfg.holding_rate_tau_s
+    if cfg.stage1_revision in (26, 27, 28) and cfg.commands.base_velocity.walking:
+        if cfg.walk_entry_window:
+            contract["wheel_first_entry"] = "xy_yaw_window_v1"
+        # Preserve the exact original V26 checkpoint contract at unit scale.
+        tracking = contract["rewards"]["track_lin_vel_xy_exp"]["params"]
+        if tracking.get("lateral_error_scale") == 1.0:
+            del tracking["lateral_error_scale"]
+    if cfg.stage1_revision == 28:
+        contract["fixed_leg_kd"] = cfg.fixed_leg_kd
+    if stage2 is not None:
+        from .tasks.locomotion.config.s10.stage2.mode_transition import DRIVE_LIMITS, WALK_LIMITS
+
+        # Command ranges describe the union. The per-mode limits and term order
+        # also affect deployment and would otherwise be lost in the sorted digest.
+        contract.update(
+            schema="s10_stage2_sensor_control_1",
+            stage2_revision=stage2,
+            mode_order=("Drive", "Walk"),
+            mode_limits={"Drive": DRIVE_LIMITS, "Walk": WALK_LIMITS},
+            observation_order={
+                name: tuple(key for key, term in vars(getattr(cfg.observations, name)).items() if hasattr(term, "func"))
+                for name in observations
+            },
+        )
     return contract
 
 
 def prepare_playback_contract(cfg, saved):
-    """Select the original V19 observation semantics only for a matching legacy checkpoint."""
+    """Restore supported playback settings, then verify the complete checkpoint contract."""
     if (
         cfg.stage1_revision == 19
         and isinstance(saved, dict)
@@ -119,6 +168,24 @@ def prepare_playback_contract(cfg, saved):
         and "holding_wheel_feedback" not in saved
     ):
         cfg.use_legacy_feedback()
+    if (
+        cfg.stage1_revision in (25, 26, 27, 28)
+        and isinstance(saved, dict)
+        and saved.get("revision") == cfg.stage1_revision
+        and saved.get("stage2_revision") == getattr(cfg, "stage2_revision", None)
+    ):
+        cfg.holding_rate_tau_s = float(saved.get("holding_rate_tau_s", 0.0))
+        if cfg.stage1_revision == 26 and cfg.commands.base_velocity.walking and saved.get("walking") is True:
+            cfg.walk_entry_window = saved.get("wheel_first_entry") == "xy_yaw_window_v1"
+            params = saved.get("rewards", {}).get("track_lin_vel_xy_exp", {}).get("params", {})
+            scale = float(params.get("lateral_error_scale", 1.0))
+            cfg.rewards.track_lin_vel_xy_exp.params["lateral_error_scale"] = scale
+        if cfg.stage1_revision == 26 and not cfg.commands.base_velocity.walking and saved.get("walking") is False:
+            # Play and evaluation reconstruct only the optional forward-turn comparison.
+            # Training resume still requires an exact match to the requested configuration.
+            geometry = saved.get("rewards", {}).get("turn_geometry", {}).get("params", {})
+            cfg.rewards.turn_geometry.params["forward_relief_m"] = float(geometry.get("forward_relief_m", 0.0))
+        cfg.validate_control_contract()
     validate_contract(cfg, saved)
 
 
@@ -130,7 +197,7 @@ def validate_contract(cfg, saved):
         saved = {**saved, "command": {**saved["command"], "transition_rule": "original"}}
     if not isinstance(saved, dict) or digest(saved) != digest(actual):
         raise ValueError(
-            f"V{cfg.stage1_revision} checkpoint contract differs: "
+            f"{_revision_name(cfg)} checkpoint contract differs: "
             "Task/controller/transition rule/history/model/reward/physics. "
             "Start a fresh run for a different controller variant."
         )
@@ -151,18 +218,30 @@ def training_profile(cfg):
             "stop_spawn_plateau_width_m",
         )
     }
-    if cfg.stage1_revision in (20, 21, 22):
+    if cfg.stage1_revision in (20, 21, 22, 23, 24, 25, 26, 27, 28):
         profile["mirror_loss_coeff"] = cfg.mirror_loss_coeff
-    if cfg.stage1_revision in (21, 22):
+    if cfg.stage1_revision in (21, 22, 23, 24, 25, 26, 27, 28):
         profile["settling_training"] = dict(cfg.settling_training)
-    if cfg.stage1_revision == 22:
+    if cfg.stage1_revision in (22, 23, 24, 25, 26, 27, 28):
         profile["stop_noise_mix"] = dict(cfg.stop_noise_mix)
+    if cfg.stage1_revision in (23, 24, 25, 26, 27, 28):
+        profile["turn_mirror_factor"] = cfg.turn_mirror_factor
+    if cfg.stage1_revision in (24, 25, 26, 27, 28):
+        profile["stop_smoothness"] = dict(cfg.stop_smoothness)
+    if getattr(cfg, "stage2_revision", None) == 1:
+        profile.update(mode_fractions=tuple(cfg.mode_fractions), mode_schedule=tuple(cfg.mode_schedule))
     return profile
+
+
+def _profile_prefix(cfg):
+    if getattr(cfg, "stage2_revision", None) == 1:
+        return "s10_stage2_v1"
+    return f"s10_v{cfg.stage1_revision}"
 
 
 def restore_v19_profile(cfg, infos):
     """Reconstruct a recorded mix on a diagnostic config, never on a playback map."""
-    prefix = f"s10_v{cfg.stage1_revision}"
+    prefix = _profile_prefix(cfg)
     saved = infos.get(prefix + "_training_mix")
     if saved is None:
         return
@@ -174,7 +253,7 @@ def restore_v19_profile(cfg, infos):
         for key, value in profile.items():
             setattr(cfg, key, value)
         return
-    if cfg.stage1_revision in (20, 21, 22):
+    if cfg.stage1_revision in (20, 21, 22, 23, 24, 25, 26, 27, 28):
         raise ValueError(f"Missing V{cfg.stage1_revision} training profile.")
     # Pre-mask checkpoints stored only a hash. Resolve known recipes, never guess.
     recipe = {
@@ -209,12 +288,24 @@ class PreparedStopPPO(PPO):
             obs[NOISE_SCALE_KEY] = torch.ones((env.num_envs, env.num_actions), device=obs.device or device)
             obs[PHASE_KEY] = torch.zeros((env.num_envs, 1), device=obs.device or device, dtype=torch.long)
             cfg["actor"] = {**cfg["actor"], "class_name": "s10_locomotion.baseline_runner:PhaseScaledActor"}
-        mirror = env.unwrapped.cfg.stage1_revision in (20, 21, 22)
-        v21 = env.unwrapped.cfg.stage1_revision in (21, 22)
+        mirror = env.unwrapped.cfg.stage1_revision in (20, 21, 22, 23, 24, 25, 26, 27, 28)
         if mirror and cfg["algorithm"].get("symmetry_cfg") is not None:
             raise ValueError("S10 uses an actor-only mirror loss. Leave PPO symmetry_cfg unset.")
+        smoother = None
+        if (
+            noise_slices
+            and env.unwrapped.cfg.stage1_revision in (24, 25, 26, 27, 28)
+            and env.unwrapped.cfg.stop_smoothness["coefficient"]
+        ):
+            from .stop_smoothness import WEIGHT_KEY, StopSmoothness
+
+            smoother = StopSmoothness(env.unwrapped.cfg, device)
+            obs[WEIGHT_KEY] = torch.zeros((env.num_envs, 1), device=obs.device or device)
         algorithm = PPO.construct_algorithm(obs, env, cfg, device)
+        algorithm.smoother = smoother
+        algorithm.record_v24 = env.unwrapped.cfg.stage1_revision in (24, 25, 26, 27, 28)
         algorithm.command = command
+        algorithm.stage2 = getattr(env.unwrapped.cfg, "stage2_revision", None) == 1
         algorithm.noise_slices = noise_slices
         algorithm.update_stats = {}
         algorithm.sensor_mirror = None
@@ -222,17 +313,31 @@ class PreparedStopPPO(PPO):
             from s10_locomotion.tasks.locomotion.config.s10.stage1.sensor_control import applied_last_action
 
             algorithm.mask_wheels = env.unwrapped.cfg.observations.policy.actions.func is applied_last_action
+            if algorithm.stage2:
+                from s10_locomotion.sensor_symmetry import HISTORY, STAGE2_FRAME_SIZE
+
+                if (
+                    noise_slices != [slice(0, 12), slice(12, 16)]
+                    or env.num_actions != 16
+                    or not algorithm.mask_wheels
+                    or not hasattr(command, "full_hold")
+                    or obs["policy"].shape[-1] != HISTORY * STAGE2_FRAME_SIZE
+                    or list(algorithm._raw_actor.obs_groups) != ["policy"]
+                ):
+                    raise ValueError("Stage2 V1 requires a 71x5 sensor policy and 12 leg + 4 wheel ownership masks.")
             if mirror and env.unwrapped.cfg.mirror_loss_coeff:
-                from s10_locomotion.sensor_symmetry import FRAME_SIZE, HISTORY, SensorMirrorLoss
+                from s10_locomotion.sensor_symmetry import HISTORY, SensorMirrorLoss
+
+                reflection_loss = SensorMirrorLoss(env.unwrapped.cfg, device)
 
                 if (
                     noise_slices != [slice(0, 12), slice(12, 16)]
                     or not algorithm.mask_wheels
-                    or obs["policy"].shape[-1] != (FRAME_SIZE + int(v21)) * HISTORY
+                    or obs["policy"].shape[-1] != reflection_loss.reflection.frame_size * HISTORY
                     or list(algorithm._raw_actor.obs_groups) != ["policy"]
                 ):
                     raise ValueError("S10 mirror loss requires the S10 sensor layout and applied wheel feedback.")
-                algorithm.sensor_mirror = SensorMirrorLoss(env.unwrapped.cfg, device)
+                algorithm.sensor_mirror = reflection_loss
                 algorithm.symmetry = algorithm.sensor_mirror
             algorithm._raw_actor.action_slices = noise_slices
             algorithm._raw_actor.phase_stats = None
@@ -260,6 +365,10 @@ class PreparedStopPPO(PPO):
                 scale.masked_fill_(command.full_hold.active.to(self.device)[:, None], 0.0)
             obs[NOISE_SCALE_KEY] = scale
             obs[PHASE_KEY] = phase[:, None]
+            if getattr(self, "smoother", None) is not None:
+                from .stop_smoothness import WEIGHT_KEY, settling_weight
+
+                obs[WEIGHT_KEY] = settling_weight(command, self.smoother.p).to(self.device)[:, None]
         return obs
 
     def act(self, obs):
@@ -307,13 +416,25 @@ class PreparedStopPPO(PPO):
         self._step_rates.clear()
         if self.sensor_mirror is not None:
             self.sensor_mirror.stats.zero_()
+        if getattr(self, "smoother", None) is not None:
+            self.smoother.stats.zero_()
         actor = self._raw_actor
+        if getattr(self, "record_v24", False):
+            from .stop_smoothness import record_mean_changes
+
+            record_mean_changes(self)
+            actor.axis_kl = self.storage.actions.new_zeros((len(PHASES), 2))
         actor.phase_stats = self.storage.actions.new_zeros((len(PHASES), 4))
         try:
             losses = self._update_learnable()
             if self.sensor_mirror is not None:
                 self.sensor_mirror.write_stats(self.update_stats, self.is_multi_gpu)
+            if getattr(self, "smoother", None) is not None:
+                self.smoother.write_stats(self.update_stats, self.is_multi_gpu)
             totals = actor.phase_stats
+            axis_kl = getattr(actor, "axis_kl", None)
+            if axis_kl is not None and self.is_multi_gpu:
+                torch.distributed.all_reduce(axis_kl)
             if self.is_multi_gpu:
                 torch.distributed.all_reduce(totals)
             active_sum = active_dims = 0.0
@@ -323,6 +444,11 @@ class PreparedStopPPO(PPO):
                     active_sum += legs * leg_dim + wheels * wheel_dim
                     active_dims += count * (leg_dim if name == "Holding" and self.mask_wheels else leg_dim + wheel_dim)
                     self.update_stats[f"{name}/kl"] = kl / count
+                    if axis_kl is not None:
+                        leg_total, wheel_total = axis_kl[PHASES.index(name)].tolist()
+                        self.update_stats[f"{name}/leg_kl"] = leg_total / (count * leg_dim)
+                        if name != "Holding":
+                            self.update_stats[f"{name}/wheel_kl"] = wheel_total / (count * wheel_dim)
                     self.update_stats[f"{name}/leg_std"] = legs / count
                     self.update_stats[f"{name}/wheel_std"] = wheels / count
             if active_dims:
@@ -333,6 +459,7 @@ class PreparedStopPPO(PPO):
             return losses
         finally:
             actor.phase_stats = None
+            actor.axis_kl = None
 
     def _update_learnable(self):
         if hasattr(self.command, "full_hold"):
@@ -382,22 +509,31 @@ class SensorHistoryRunner(OnPolicyRunner):
     def learn(self, num_learning_iterations, init_at_random_ep_len=False):
         from s10_locomotion.experiment_reports import training_report_session
 
-        balanced = getattr(self.env.unwrapped.cfg, "balanced_training", False)
+        env = self.env.unwrapped
+        balanced = getattr(env.cfg, "balanced_training", False)
+        if getattr(env.cfg, "stage2_revision", None) == 1 and (
+            not balanced or not isinstance(self.alg, PreparedStopPPO) or not self.alg.noise_slices
+        ):
+            raise ValueError("Stage2 V1 training requires balanced stops and masked PPO actions.")
         if self.logger.log_dir is not None and not self.logger.disable_logs and not balanced:
             self.logger.metrics.write_schema(self.logger.log_dir)
         if isinstance(self.alg, PreparedStopPPO):
             print(
-                f"[V{self.env.unwrapped.cfg.stage1_revision}] start_iter={self.current_learning_iteration}, "
+                f"[{_revision_name(env.cfg)}] start_iter={self.current_learning_iteration}, "
                 f"additional={num_learning_iterations}, "
                 f"optimizer_lr={self.alg.optimizer.param_groups[0]['lr']:.8g}, "
                 f"balanced={balanced}, decel_scale={self.env.unwrapped.cfg.deceleration_noise_scale}, "
                 f"recovery_taper={getattr(self.alg.command, '_taper', False)}"
                 + (
                     f", mirror_loss_coeff={self.env.unwrapped.cfg.mirror_loss_coeff}"
-                    if self.env.unwrapped.cfg.stage1_revision in (20, 21, 22)
+                    if self.env.unwrapped.cfg.stage1_revision in (20, 21, 22, 23, 24, 25, 26, 27, 28)
                     else ""
                 )
             )
+        if env.cfg.stage1_revision in (26, 27, 28) and env.cfg.commands.base_velocity.walking:
+            from .tasks.locomotion.config.s10.stage1.rewards_v26 import start_schedule
+
+            start_schedule(env, self.current_learning_iteration, self.cfg["num_steps_per_env"])
         with training_report_session(self, num_learning_iterations):
             if balanced:
                 self.env.unwrapped.episode_length_buf.zero_()
@@ -466,15 +602,20 @@ class SensorHistoryRunner(OnPolicyRunner):
         infos = dict(infos or {})
         infos["s10_control_contract"] = control_contract(env.cfg)
         if (recipe := self.training_mix(env.cfg)) is not None:
-            prefix = f"s10_v{env.cfg.stage1_revision}"
+            prefix = _profile_prefix(env.cfg)
             infos[prefix + "_profile"] = training_profile(env.cfg)
             infos[prefix + "_training_mix"] = recipe
+        if (smoother := getattr(self.alg, "smoother", None)) is not None and not self.alg.is_multi_gpu:
+            infos["s10_settling_rng"] = smoother.rng.get_state()
         infos["s10_distance_curriculum"] = {
             "generator_sha256": digest(terrain.cfg.terrain_generator.to_dict()),
             "levels": terrain.terrain_levels.detach().cpu().clone(),
             "types": terrain.terrain_types.detach().cpu().clone(),
             "events_sha256": digest(env.cfg.events.to_dict()),
         }
+        if getattr(env.cfg, "stage2_revision", None) == 1:
+            command = env.command_manager.get_term("base_velocity")
+            infos["s10_distance_curriculum"]["mode_levels"] = command.mode_levels.detach().cpu().clone()
         super().save(path, infos)
 
     def load(self, path, load_cfg=None, strict=True, map_location=None):
@@ -500,14 +641,18 @@ class SensorHistoryRunner(OnPolicyRunner):
         if self.playback_only:
             selected = {"actor": True, "critic": False, "optimizer": False, "iteration": False, "rnd": False}
             return super().load(path, selected, strict, map_location)
-        if infos.get(f"s10_v{env.cfg.stage1_revision}_training_mix") != self.training_mix(env.cfg):
+        prefix = _profile_prefix(env.cfg)
+        saved_mix = infos.get(prefix + "_training_mix")
+        if getattr(env.cfg, "stage2_revision", None) == 1 and digest(infos.get(prefix + "_profile")) != saved_mix:
+            raise ValueError("Stage2 V1 resume requires the recorded training profile and its matching digest.")
+        if saved_mix != self.training_mix(env.cfg):
             if (
                 env.cfg.stage1_revision != 19
                 or not load_cfg
                 or load_cfg.get("optimizer", True)
                 or load_cfg.get("iteration", True)
             ):
-                raise ValueError(f"V{env.cfg.stage1_revision} resume requires the same training mix.")
+                raise ValueError(f"{_revision_name(env.cfg)} resume requires the same training mix.")
             # A read-only prepared-hold trace may use a legacy recipe digest.
             restored = deepcopy(env.cfg)
             restore_v19_profile(restored, infos)
@@ -518,7 +663,7 @@ class SensorHistoryRunner(OnPolicyRunner):
         if state.get("generator_sha256") != digest(terrain.cfg.terrain_generator.to_dict()) or state.get(
             "events_sha256"
         ) != digest(env.cfg.events.to_dict()):
-            raise ValueError(f"Terrain or domain randomization differs from the saved V{env.cfg.stage1_revision} run.")
+            raise ValueError(f"Terrain or domain randomization differs from the saved {_revision_name(env.cfg)} run.")
         levels, types = state.get("levels"), state.get("types")
         if (
             not isinstance(levels, torch.Tensor)
@@ -532,18 +677,38 @@ class SensorHistoryRunner(OnPolicyRunner):
             or not torch.equal(types, terrain.terrain_types.cpu())
         ):
             raise ValueError("Resume requires matching environment count and valid terrain assignments.")
+        mode_levels = None
+        if getattr(env.cfg, "stage2_revision", None) == 1:
+            mode_levels = state.get("mode_levels")
+            if (
+                not isinstance(mode_levels, torch.Tensor)
+                or mode_levels.shape != (levels.numel(), 2)
+                or mode_levels.dtype != terrain.terrain_levels.dtype
+                or (mode_levels < 0).any()
+                or (mode_levels >= terrain.cfg.terrain_generator.num_rows).any()
+            ):
+                raise ValueError("Stage2 V1 resume requires valid per-environment Drive and Walk terrain levels.")
         result = super().load(path, load_cfg, strict, map_location)
-        if env.cfg.stage1_revision in (19, 20, 21, 22):
+        if (
+            (smoother := getattr(self.alg, "smoother", None)) is not None
+            and not self.alg.is_multi_gpu
+            and "s10_settling_rng" in infos
+            and (load_cfg is None or load_cfg.get("iteration", True))
+        ):
+            smoother.rng.set_state(infos["s10_settling_rng"])
+        if env.cfg.stage1_revision in (19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
             self.resume_info = {
                 "checkpoint": str(path),
                 "source_iteration": int(saved["iter"]),
                 "optimizer_restored": load_cfg is None or bool(load_cfg.get("optimizer")),
                 "initial_learning_rate": self.alg.learning_rate,
             }
-            print(f"[V{env.cfg.stage1_revision}] Resume {self.resume_info}")
+            print(f"[{_revision_name(env.cfg)}] Resume {self.resume_info}")
         if load_cfg is None or load_cfg.get("iteration", True):
             self.current_learning_iteration += 1  # saved iter is the last completed iteration
         terrain.terrain_levels.copy_(levels.to(env.device))
+        if mode_levels is not None:
+            env.command_manager.get_term("base_velocity").mode_levels.copy_(mode_levels)
         terrain.env_origins[:] = terrain.terrain_origins[terrain.terrain_levels, terrain.terrain_types]
         env.scene.env_origins[:] = terrain.env_origins
         # New physical episodes: re-fill encoder/reference/history from new reset.

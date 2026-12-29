@@ -61,10 +61,13 @@ POSTURE_COMMAND_LEG_FIELDS = {
 class SensorMetrics:
     """Packed per-environment sufficient statistics; event clocks use sampled time."""
 
-    def __init__(self, reference, terrain_names=(), *, posture_detail=False, stop_training=False, turn_bounds=None):
+    def __init__(
+        self, reference, terrain_names=(), *, posture_detail=False, stop_training=False, turn_bounds=None, walking=False
+    ):
         self.names, self.kinds = [], []
         self.terrain_names = tuple(terrain_names)
         self.posture_detail = posture_detail
+        self.stop_origins = STOP_ORIGINS + (("LateralLeft", "LateralRight") if walking else ())
         self.turn_bounds = turn_bounds
         self.turn_detail = turn_bounds is not None
         if self.turn_detail and posture_detail:
@@ -226,7 +229,10 @@ class SensorMetrics:
             self.register("Tracking/Turning/min_vertical_load_n")
             self.register("Tracking/Turning/yaw_rmse_radps", "rms")
             self.register("Tracking/Turning/seconds", "sum")
-            for group in (*[f"Origin/{name}" for name in STOP_ORIGINS], *[f"Terrain/{name}" for name in terrain_names]):
+            for group in (
+                *[f"Origin/{name}" for name in self.stop_origins],
+                *[f"Terrain/{name}" for name in terrain_names],
+            ):
                 for duration in ("stop_seconds", "holding_seconds", "recovery_seconds"):
                     self.register(f"Stop/Training/{group}/{duration}", "sum")
         self.index = {name: i for i, name in enumerate(self.names)}
@@ -517,7 +523,7 @@ class SensorMetrics:
             "Tracking/Turning/yaw_rmse_radps": ((s["velocity"][:, 2] - s["command"][:, 2]).square(), turning),
             "Tracking/Turning/seconds": (elapsed, turning),
         }
-        groups = [(f"Origin/{name}", origin == i) for i, name in enumerate(STOP_ORIGINS)]
+        groups = [(f"Origin/{name}", origin == i) for i, name in enumerate(self.stop_origins)]
         groups += [(f"Terrain/{name}", s["terrain_group"] == i) for i, name in enumerate(self.terrain_names)]
         for group, exposed in groups:
             for name, state in (("stop", stop), ("holding", holding), ("recovery", recovery)):
@@ -739,6 +745,10 @@ _LIVE_CONSOLE = (
     "full_seconds",
 )
 
+# These rollout counters are additive. Keep all other events (including a
+# representative peak-torque example), overview, PPO and rewards at full rate.
+_WINDOW_COUNTERS = ("gait_leg_", "knee_", "capture_detail_", "shape_", "stride_", "lateral_")
+
 
 class SensorMetricsLogger:
     """Delegate PPO logging unchanged; pool diagnostics and print overview only."""
@@ -749,9 +759,32 @@ class SensorMetricsLogger:
         self.ppo = None
         self.coverage = None
         self._last_raw = None
+        self.detail_period = 25 if getattr(metrics, "revision", 0) in (26, 27, 28) else 1
+        self._pending = None
+        self._counters = {}
+        self._last_iteration = None
+        self._first_iteration = None
 
     def __getattr__(self, name):
         return getattr(self.wrapped, name)
+
+    def _write_detail(self, detail, iteration):
+        for key, value in detail.items():
+            if not key.startswith(("Overview/", "Samples/Overview/")):
+                self.wrapped.writer.add_scalar(PREFIX + key, value, iteration)
+
+    def flush_diagnostics(self):
+        """Flush partial windows on completion or an orderly interruption."""
+        if self._pending is not None:
+            self._write_detail(self.metrics.reduce(*self._pending), self._last_iteration)
+            self._pending = None
+        for tag, total in self._counters.items():
+            self.wrapped.writer.add_scalar(tag, total, self._last_iteration)
+        self._counters.clear()
+
+    def stop_logging_writer(self):
+        self.flush_diagnostics()
+        return self.wrapped.stop_logging_writer()
 
     def process_env_step(self, rewards, dones, extras, intrinsic_rewards=None):
         # Lab retains extras['log'] between resets. Count each raw reset batch once,
@@ -779,14 +812,22 @@ class SensorMetricsLogger:
                 if RAW_PREFIX + name in ep:
                     raw[name].append(ep[RAW_PREFIX + name])
         detail = {}
+        batch = None
         if raw["sums"]:
-            detail = self.metrics.reduce(
-                torch.stack(raw["sums"]).sum(0), torch.stack(raw["counts"]).sum(0), torch.stack(raw["peaks"]).amax(0)
+            batch = (
+                torch.stack(raw["sums"]).sum(0),
+                torch.stack(raw["counts"]).sum(0),
+                torch.stack(raw["peaks"]).amax(0),
             )
+            if self.detail_period > 1:
+                batch = torch.stack(batch).detach().cpu().double()
+            detail = self.metrics.reduce(*batch)
             clean.append({PREFIX + k: v for k, v in detail.items() if k.startswith("Overview/")})
         version = "V20" if getattr(self.metrics, "turn_detail", False) else "V19"
         if getattr(self.metrics, "full_detail", False):
             version = f"V{getattr(self.metrics, 'revision', 21)}"
+        if getattr(self.metrics, "stage2", False):
+            version = "Stage2"
         live = self.coverage.iteration_events() if self.coverage is not None and self.coverage.enabled else {}
         if live:
             live["terminated_count"] = detail.get("Failure/terminated_count", 0.0)
@@ -801,11 +842,34 @@ class SensorMetricsLogger:
             iteration = args[0] if args else kwargs["it"]
             if self.ppo is not None:
                 for name, value in self.ppo.update_stats.items():
-                    self.wrapped.writer.add_scalar(version + "/PPO/" + name, value, iteration)
+                    tag = name if name.startswith("Stage2/PPO/") else version + "/PPO/" + name
+                    self.wrapped.writer.add_scalar(tag, value, iteration)
             for name, value in live.items():
                 if name not in _LIVE_CONSOLE:
-                    self.wrapped.writer.add_scalar(version + "/Events/" + name, value, iteration)
+                    tag = version + "/Events/" + name
+                    if name.startswith("unified/"):
+                        tag = "Stage2/" + name.removeprefix("unified/")
+                    if self.detail_period > 1 and name.startswith((*_WINDOW_COUNTERS, "unified/")):
+                        self._counters[tag] = self._counters.get(tag, 0.0) + value
+                    else:
+                        self.wrapped.writer.add_scalar(tag, value, iteration)
             for key, value in detail.items():
-                if not key.startswith("Overview/"):
+                if key.startswith("Samples/Overview/"):
                     self.wrapped.writer.add_scalar(PREFIX + key, value, iteration)
+            if self.detail_period == 1:
+                self._write_detail(detail, iteration)
+            else:
+                if batch is not None:
+                    if self._pending is None:
+                        self._pending = batch
+                    else:
+                        self._pending[:2].add_(batch[:2])
+                        torch.maximum(self._pending[2], batch[2], out=self._pending[2])
+                if self._first_iteration is None:
+                    self._first_iteration = iteration
+                self._last_iteration = iteration
+                # Episode reports use absolute 500-step bins. Live event reports
+                # start at this run's first iteration, including after a resume.
+                if (iteration + 1) % self.detail_period == 0 or (iteration + 1 - self._first_iteration) % 500 == 0:
+                    self.flush_diagnostics()
         return result

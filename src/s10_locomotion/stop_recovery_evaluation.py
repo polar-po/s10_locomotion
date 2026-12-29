@@ -18,6 +18,7 @@ from s10_locomotion import stop_recovery_holding as bench
 from s10_locomotion.stop_recovery_analysis import (
     CRITERIA,
     analyze_case,
+    mode_switches,
     wheel_torque_metrics,
     write_csv,
     write_diagnostic_plots,
@@ -41,7 +42,24 @@ from s10_locomotion.stop_recovery_cases import (
     protocol_digest,
     suite_profiles,
     surface_heights,
+    walk_mode_at,
 )
+
+HOLD_TASKS = tuple(f"Research-S10-Stage1V{v}-Drive" for v in (21, 22, 23, 24, 25, 26))
+
+RATE_TRIALS = {"obs_rate20": 0.020, "obs_rate40": 0.040}
+WALK_TASK = "Research-S10-Stage1V25-Walk"
+WALK_V26 = "Research-S10-Stage1V26-Walk"
+WALK_V27 = "Research-S10-Stage1V27-Walk"
+WALK_V28 = "Research-S10-Stage1V28-Walk"
+WALK_TASKS = (WALK_TASK, WALK_V26, WALK_V27, WALK_V28)
+UNIFIED_TASK = "Research-S10-Stage2V1-Unified"
+SENSOR_TRIALS = {
+    "obs_gyro": "base_ang_vel",
+    "obs_gravity": "projected_gravity",
+    "obs_position": "joint_pos",
+    "obs_velocity": "joint_vel",
+}
 
 DECELERATION_NOISE = {
     "mean": (0.0, 0.0),
@@ -54,7 +72,7 @@ DECELERATION_NOISE = {
 
 def sampled_noise(cfg, infos):
     """Resolve phase-specific scales on a copy so the fixed evaluation map and command remain unchanged."""
-    if cfg.stage1_revision not in (19, 20, 21, 22):
+    if cfg.stage1_revision not in (19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         return DECELERATION_NOISE["sampled"]
     from s10_locomotion.baseline_runner import V19_DECELERATION_SCALE, restore_v19_profile
 
@@ -133,7 +151,29 @@ def holding_action_sampler(policy, term, device, seed, settings):
     return sample
 
 
-def evaluation_components():
+def configure_mode_sequence(cases, mode, switches, dt):
+    """Store the actual policy ticks in the protocol and check each constant command/mode interval."""
+    from s10_locomotion.tasks.locomotion.config.s10.stage2.mode_transition import DRIVE_LIMITS, WALK_LIMITS
+
+    duration = min(case["duration_s"] for case in cases)
+    if any(not 0 < t < duration for t in switches):
+        raise ValueError("Each --switch-at time must be positive and inside every selected history.")
+    ticks = [math.ceil((t - 1e-8) / dt) for t in switches]
+    if any(b <= a for a, b in zip([0, *ticks], [*ticks, round(duration / dt)], strict=True)):
+        raise ValueError("--switch-at requires increasing times on distinct policy steps before the end.")
+    times = [tick * dt for tick in ticks]
+    for case in cases:
+        case.update(locomotion_mode=mode, switch_at_s=times)
+        boundaries = {0.0, *times, *(p["end_s"] for p in case["phases"][:-1])}
+        for t in sorted(boundaries):
+            walk = walk_mode_at(case, t)
+            limits = np.asarray(WALK_LIMITS if walk else DRIVE_LIMITS, dtype=np.float32)
+            if np.any(np.abs(command_at(case, t)) > limits):
+                name = "Walk" if walk else "Drive"
+                raise ValueError(f"Protocol command exceeds {name} bounds at {t:g} s in {case['id']}.")
+
+
+def evaluation_components(*, unified=False):
     """Import simulator-facing classes lazily; --help/analysis stay lightweight."""
     import trimesh
 
@@ -179,14 +219,61 @@ def evaluation_components():
         surface: dict = {}
         sample_seed: int = 42
 
-    class StopCommand(SensorControlCommand):
+    from s10_locomotion import stop_recovery_trials as studies
+    from s10_locomotion.tasks.locomotion.config.s10.stage1.commands import effective_stop_command
+
+    if unified:
+        from s10_locomotion.tasks.locomotion.config.s10.stage2.commands import UnifiedControl
+
+        command_base = UnifiedControl
+    else:
+        command_base = SensorControlCommand
+
+    class StopCommand(command_base):
+        @staticmethod
+        def _first_entry_rule(env_cfg):
+            variant = getattr(env_cfg, "_v26_trial", None)
+            if variant in studies.FULL_YAW_RMS:
+                return "window"
+            if variant == "original" or variant in studies.ENTRY:
+                return variant
+            return command_base._first_entry_rule(env_cfg)
+
+        def __init__(self, cfg, env):
+            super().__init__(cfg, env)
+            variant = getattr(env.cfg, "_v26_trial", None)
+            if variant in studies.FULL_YAW_RMS:
+                self.full_hold.enable_yaw_trial(studies.FULL_YAW_RMS[variant])
+            self.shape = studies.CommandShape(self.requested, variant) if variant in studies.SHAPES else None
+
+        def reset(self, env_ids=None):
+            ids = slice(None) if env_ids is None else env_ids
+            if self.shape is not None:
+                self.shape.reset(ids)
+            extras = super().reset(env_ids)
+            if unified:
+                # A fixed Walk trial starts in Walk, even for initial-stop-only cases.
+                self.mode.reset(ids, walk=walk_mode_at(self.cfg.fixed_cases[0], 0.0))
+            return extras
+
         def _resample_command(self, env_ids):
             self.requested[env_ids] = 0
 
         def _update_command(self):
             time_s = self._env.common_step_counter * self._env.step_dt
+            if unified:
+                self.set_walk_mode(walk_mode_at(self.cfg.fixed_cases[0], time_s))
             self.set_command(np.stack([command_at(case, time_s) for case in self.cfg.fixed_cases]))
-            super()._update_command()
+            if self.shape is None:
+                return super()._update_command()
+            command, stop = self.shape.update(effective_stop_command(self.requested))
+            if self.shape.accel_only and not unified:
+                # UnifiedControl projects Walk only, after mode selection.
+                command = self.feasible_command(command)
+                self.shape.value.copy_(command)
+            self.vel_command_b.copy_(command)
+            self.stop.copy_(stop)
+            self._advance_sensor_control()
 
     class StopReset(reset_root_state_uniform):
         def __call__(self, env, env_ids, pose_range, velocity_range):
@@ -216,13 +303,16 @@ def evaluation_components():
     return StopTerrainCfg, StopCommand, StopReset
 
 
-def configure_evaluation(cfg, cases, seed):
+def configure_evaluation(cfg, cases, seed, *, wheel_mu=None):
     from isaaclab.terrains import TerrainGeneratorCfg
 
     from s10_locomotion.baseline_runner import control_contract
 
     before = control_contract(cfg)
-    Terrain, Command, Reset = evaluation_components()
+    unified = getattr(cfg, "stage2_revision", None) == 1
+    if unified and len({(c.get("locomotion_mode", "drive"), tuple(c.get("switch_at_s", ()))) for c in cases}) != 1:
+        raise ValueError("All cases in one batch must use the same Drive/Walk schedule.")
+    Terrain, Command, Reset = evaluation_components(unified=unified)
     cfg.seed = seed
     cfg.scene.num_envs = len(cases)
     cfg.scene.terrain.terrain_generator = TerrainGeneratorCfg(
@@ -245,8 +335,19 @@ def configure_evaluation(cfg, cases, seed):
     cfg.commands.base_velocity.fixed_cases = copy.deepcopy(cases)
     for name in vars(cfg.curriculum):
         setattr(cfg.curriculum, name, None)
+    keep = {"randomize_reset_base", "randomize_reset_joints"}
+    if wheel_mu is not None:
+        from isaaclab.managers import SceneEntityCfg
+
+        keep.add("randomize_rigid_body_material")
+        cfg.events.randomize_rigid_body_material.params.update(
+            asset_cfg=SceneEntityCfg("robot", body_names=[f"{leg}_wheel" for leg in ("fl", "fr", "hl", "hr")]),
+            static_friction_range=(wheel_mu, wheel_mu),
+            dynamic_friction_range=(wheel_mu, wheel_mu),
+            restitution_range=(0.0, 0.0),
+        )
     for name in vars(cfg.events):
-        if name not in ("randomize_reset_base", "randomize_reset_joints"):
+        if name not in keep:
             setattr(cfg.events, name, None)
     cfg.events.randomize_reset_base.func = Reset
     cfg.events.randomize_reset_base.params = {"pose_range": {}, "velocity_range": {}}
@@ -259,6 +360,26 @@ def configure_evaluation(cfg, cases, seed):
     cfg.validate()
     if control_contract(cfg) != before:
         raise ValueError("Evaluation preparation changed the saved control contract.")
+
+
+def verify_wheel_friction(base, term, expected):
+    """Read back Newton wheel-shape coefficients, not an assumed effective contact coefficient."""
+    import warp as wp
+
+    robot = term.robot
+    model = base.sim.physics_manager.get_model()
+    view = robot._root_view
+    mu = wp.to_torch(view.get_attribute("shape_material_mu", model)[:, 0])
+    results = {}
+    for name, body in zip(("fl", "fr", "hl", "hr"), robot.map_body_ids_to_backend(term.wheel_ids), strict=True):
+        ids = list(view.body_shapes[body])
+        if not ids:
+            raise RuntimeError(f"No Newton shapes for {name} wheel.")
+        samples = mu[:, ids].detach().cpu().numpy()
+        if not np.isfinite(samples).all() or not np.allclose(samples, expected, atol=1e-5, rtol=0):
+            raise RuntimeError(f"Newton {name} wheel friction differs from requested {expected}: {samples}")
+        results[name] = samples.tolist()
+    return results
 
 
 def impulse_due(case, time_s, state, hold_since, status):
@@ -292,11 +413,51 @@ def run_batch(args, cfg, agent, cases, output):
     from s10_locomotion.training import create_playback_runner
 
     checking = getattr(args, "holding_check", False)
-    configure_evaluation(cfg, cases, args.seed)
+    solver_substeps = getattr(args, "solver_substeps", None)
+    leg_kd = getattr(args, "leg_kd", None)
+    v23_handover = getattr(args, "v23_handover", False)
+    guard_noise = getattr(args, "guard_noise", 0.0)
+    mu = getattr(args, "wheel_friction", [None])[0]
+    if mu is None:
+        configure_evaluation(cfg, cases, args.seed)
+    else:
+        configure_evaluation(cfg, cases, args.seed, wheel_mu=mu)
     trial = getattr(args, "holding_trial", [None])[0]
-    if trial in ("obs", "both"):
+    if trial in SENSOR_TRIALS:
+        cfg._evaluation_noise_sensor = SENSOR_TRIALS[trial]
+    if trial in RATE_TRIALS:
+        cfg._evaluation_rate_tau_s = RATE_TRIALS[trial]
+    if trial in ("obs", "both") or trial in SENSOR_TRIALS or trial in RATE_TRIALS:
         cfg.observations.policy.enable_corruption = True
+    from s10_locomotion import stop_recovery_trials as studies
+
+    variant = getattr(args, "v26_trial", [None])[0]
+    draws = None
+    if variant:
+        cfg._v26_trial = variant
+        spec = studies.settings(variant, args.leg_domain)
+        motor_cfg = cfg.scene.robot.actuators["joint"]
+        original_timing = (cfg.sim.dt, cfg.decimation, cfg.sim.render_interval, motor_cfg.max_delay)
+        if (cfg.sim.dt, cfg.decimation, motor_cfg.max_delay, motor_cfg.damping) != (0.005, 4, 5, 1.5):
+            raise ValueError("Unexpected PD configuration for a fixed-policy trial")
+        leg_kd = spec["nominal_leg_kd"]
+        draws = studies.motor_draws(
+            cases, motor_cfg, args.leg_domain, leg_kd, fixed_kd=getattr(cfg, "fixed_leg_kd", None)
+        )
+        solver_substeps = spec["substeps"]
+        if variant == "pd400x2":
+            cfg.sim.dt = spec["physics_dt"]
+            cfg.decimation *= 2
+            cfg.sim.render_interval *= 2
+            motor_cfg.max_delay *= 2
+        runtime_timing = (cfg.sim.dt, cfg.decimation, cfg.sim.render_interval, motor_cfg.max_delay)
+    if solver_substeps:
+        from s10_locomotion.physics_diagnostics import configure_solver_substeps, verify_solver_timing
+
+        configure_solver_substeps(cfg, solver_substeps)
     output.mkdir(exist_ok=False)
+    if draws is not None:
+        write_json(output / "leg_parameters.json", draws)
     rows, physics = {}, {}
 
     def record(target, name, value):
@@ -333,12 +494,43 @@ def run_batch(args, cfg, agent, cases, output):
                 raise RuntimeError("Terrain columns do not match evaluation cases.")
             wrapped = RslRlVecEnvWrapper(env, clip_actions=agent.clip_actions)
             term = base.command_manager.get_term("base_velocity")
+            if mu is not None:
+                write_json(output / "wheel_friction.json", verify_wheel_friction(base, term, mu))
             if checking:
                 amplitude = term.command.new_tensor([case["hipy_action"] for case in cases])
                 policy = None
             else:
                 runner = create_playback_runner(wrapped, agent)
-                runner.load(str(args.checkpoint), map_location=wrapped.device)
+                # Validate the original training contract, including the original
+                # substep count. Only the evaluation runtime uses the override.
+                if solver_substeps:
+                    timing = verify_solver_timing(cfg, solver_substeps)
+                    if variant:
+                        timing.update(spec)
+                        if not math.isclose(base.step_dt, dt) or not math.isclose(base.physics_dt, spec["physics_dt"]):
+                            raise RuntimeError("Unexpected policy or actuator update rate")
+                        runtime_motor = base.cfg.scene.robot.actuators["joint"]
+                        (
+                            base.cfg.sim.dt,
+                            base.cfg.decimation,
+                            base.cfg.sim.render_interval,
+                            runtime_motor.max_delay,
+                        ) = original_timing
+                    write_json(output / "timing.json", timing)
+                    base.cfg.sim.physics.num_substeps = 2
+                try:
+                    runner.load(str(args.checkpoint), map_location=wrapped.device)
+                finally:
+                    if solver_substeps:
+                        if variant:
+                            (
+                                base.cfg.sim.dt,
+                                base.cfg.decimation,
+                                base.cfg.sim.render_interval,
+                                runtime_motor.max_delay,
+                            ) = runtime_timing
+                        base.cfg.sim.physics.num_substeps = solver_substeps
+                        verify_solver_timing(cfg, solver_substeps)
                 policy = runner.get_inference_policy(device=wrapped.device)
             # Change only this evaluation instance, after contract validation.
             if hasattr(term, "full_hold"):
@@ -350,7 +542,26 @@ def run_batch(args, cfg, agent, cases, output):
                 if trial in ("action", "both")
                 else None
             )
-            nominal_actuators(base)
+            if v23_handover:
+                from s10_locomotion.tasks.locomotion.config.s10.stage1.env_cfg_v23 import install_handover_trial
+
+                install_handover_trial(base, term, leg_kd)
+            if guard_noise:
+                term.guard_noise_scale = guard_noise
+
+            def configure_motors(*, initialize=False):
+                nominal_actuators(base)
+                if leg_kd is not None:
+                    base.scene["robot"].actuators["joint"].random_damping.fill_(leg_kd)
+                    if hasattr(term.full_hold, "capture_fraction"):
+                        term.full_hold.p["nominal_kd"] = leg_kd
+                if draws is not None:
+                    legs_term = base.action_manager.get_term("joint_pos")
+                    studies.apply_motor_draws(
+                        legs_term.motor, legs_term.order, draws, cfg.sim.dt, initialize=initialize
+                    )
+
+            configure_motors(initialize=True)
             preset = getattr(args, "deceleration_noise", [None])[0]
             sampler = (
                 deceleration_action_sampler(
@@ -402,9 +613,11 @@ def run_batch(args, cfg, agent, cases, output):
                     record(physics, "spring_torque_requested", torque_blend.spring)
                     record(physics, "damping_torque_requested", -damping * qd)
                     scale = position_brake.kp_scale if position_brake is not None else torch.ones_like(torque_blend.age)
-                    blend_s = BLEND_S if position_brake is not None else native_handover.blend_s
+                    fraction = (
+                        torque_blend.age / BLEND_S if position_brake is not None else native_handover.blend_fraction()
+                    )
                     record(physics, "requested_kp_scale", scale)
-                    record(physics, "spring_blend_fraction", torque_blend.age / blend_s)
+                    record(physics, "spring_blend_fraction", fraction)
 
                 if leg_action is not None:
                     record(physics, "full_holding", term.full_hold.active)
@@ -415,6 +628,13 @@ def run_batch(args, cfg, agent, cases, output):
             def capture_legs(before, after, qd, requested, applied, damping):
                 record(physics, "leg_torque_applied", applied[:, leg_action.order])
                 record(physics, "leg_target", leg_action.applied_target)
+                order = leg_action.order
+                derivative = damping * (after - qd)
+                record(physics, "leg_q", tensor(term.robot.data.joint_pos)[:, term.leg_ids])
+                record(physics, "leg_qd", qd[:, order])
+                record(physics, "leg_d", derivative[:, order])
+                record(physics, "leg_p", (requested - derivative)[:, order])
+                record(physics, "leg_requested", requested[:, order])
 
             if args.physics_trace and hasattr(term, "full_hold"):
                 leg_action = base.action_manager.get_term("joint_pos")
@@ -428,6 +648,11 @@ def run_batch(args, cfg, agent, cases, output):
                     time_s = step * dt
                     active = alive & (time_s < duration - dt / 2)
                     snapshot = control_snapshot(base)
+                    if isinstance(term.controller, studies.EntryWindow):
+                        snapshot["trial_window_ticks"] = term.controller.good_ticks.clone()
+                        snapshot["trial_stop_ticks"] = term.controller.stop_ticks.clone()
+                    if variant in studies.SHAPES:
+                        snapshot["trial_stop"] = term.stop.clone()
                     if legs is not None:
                         snapshot["leg_actor_weight"] = legs.actor_weight
                     finite = torch.isfinite(snapshot["velocity_body"]).all(1)
@@ -507,7 +732,7 @@ def run_batch(args, cfg, agent, cases, output):
                     if policy is not None:
                         policy.reset(dones)
                     if done.any():
-                        nominal_actuators(base)
+                        configure_motors()
         finally:
             if leg_action is not None and hasattr(leg_action.motor, "diagnostic_callback"):
                 del leg_action.motor.diagnostic_callback
@@ -523,7 +748,7 @@ def run_batch(args, cfg, agent, cases, output):
     print(f"{output.name}: writing traces", flush=True)
     np.savez_compressed(output / "trace.npz", **arrays)
     waveform = {name: np.stack(values) for name, values in physics.items()}
-    if physics:
+    if physics and not getattr(args, "compact", False):
         np.savez_compressed(output / "physics.npz", **waveform)
     if leg_action is not None and arrays["valid"].any():
         expected = len(arrays["reset"]) * cfg.decimation
@@ -534,10 +759,22 @@ def run_batch(args, cfg, agent, cases, output):
     reports = [analyze_case(arrays, i, case, dt, events[i], outcomes[i]) for i, case in enumerate(cases)]
     for i, report in enumerate(reports):
         report["summary"].update(wheel_torque_metrics(waveform, i, cfg.sim.dt, dt))
+        if cases[i].get("switch_at_s"):
+            changes = mode_switches(arrays, i, cases[i], dt)
+            report["mode_switches"] = changes
+            report["summary"].update(
+                mode_switches_planned=len(changes),
+                mode_switches_observed=sum(row["observed"] for row in changes),
+                gait_targets_reached=sum(row["gait_reached_s"] is not None for row in changes),
+            )
         if checking:
             report["summary"].update(
                 bench.handover_metrics(waveform, i, cfg.decimation, events[i], cfg.sim.dt, outcomes[i]["status"])
             )
+    if variant:
+        from s10_locomotion.stop_recovery_trial_metrics import record_study
+
+        record_study(output, reports, arrays, waveform, draws, cfg.sim.dt, dt)
     write_json(output / "events.json", events)
     write_json(output / "summary.json", reports)
     print(f"Batch results: {output}")
@@ -553,11 +790,10 @@ def prepare(args):
     from s10_locomotion.tasks.locomotion.config.s10.stage1.sensor_control import SensorControlCommand
 
     cfg, agent = resolve_task_config(args.task, "rsl_rl_cfg_entry_point", play_mode=True, overrides=())
-    if (
-        not issubclass(cfg.commands.base_velocity.class_type, SensorControlCommand)
-        or cfg.commands.base_velocity.walking
+    if not issubclass(cfg.commands.base_velocity.class_type, SensorControlCommand) or (
+        cfg.commands.base_velocity.walking and args.task not in (*WALK_TASKS, UNIFIED_TASK)
     ):
-        raise ValueError("This protocol currently supports sensor-controller Drive tasks.")
+        raise ValueError("Select a sensor Drive task, V25–V28 Walk or Stage2 V1 Unified.")
     cfg.validate()
     infos = validate_checkpoint_revision(args.checkpoint, cfg) if args.checkpoint is not None else None
     if any(t in ("action", "both") for t in getattr(args, "holding_trial", ())):
@@ -586,17 +822,37 @@ def main(argv=None):
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--task")
+    parser.add_argument("--mode", choices=("drive", "walk"), help="Stage2 initial mode (default drive).")
+    parser.add_argument(
+        "--switch-at",
+        type=float,
+        nargs="+",
+        default=[],
+        metavar="SEC",
+        help="Stage2 toggle times since case start, applied on the next policy tick at or after each time.",
+    )
+    parser.add_argument("--leg-kd", type=float, choices=(1.0, 1.5, 2.0), help="Diagnostic leg damping only.")
+    parser.add_argument("--solver-substeps", type=int, choices=(2, 4), help="Newton substeps per 5 ms PD tick.")
+    parser.add_argument(
+        "--wheel-friction",
+        type=float,
+        nargs="+",
+        default=[None],
+        help="Evaluate fixed wheel-shape friction per candidate, with wheel restitution 0.",
+    )
+    parser.add_argument("--v23-handover", action="store_true", help="Evaluate V23 handover on a V22 actor.")
+    parser.add_argument("--guard-noise", type=float, default=0.0, help="Guard sensor stress, fraction of actor noise.")
     parser.add_argument(
         "--holding-check",
         action="store_true",
-        help="V21/V22 scripted pretraining physics check. No checkpoint. Defaults to 8 terrains x 4 histories.",
+        help="V21–V26 scripted pretraining physics check. No checkpoint. Defaults to 8 terrains x 4 histories.",
     )
     parser.add_argument(
         "--holding-trial",
         nargs="+",
-        choices=("baseline", "smooth", "obs", "action", "both"),
+        choices=("baseline", "smooth", "obs", "action", "both", *SENSOR_TRIALS, *RATE_TRIALS),
         default=[None],
-        help="V21/V22 matched trials. smooth enables V22 handover on V21. obs adds policy sensor noise. "
+        help="V21–V28 matched trials. smooth enables V22 handover on V21. obs adds policy sensor noise. "
         "action adds the original Wheel Holding leg exploration; both combines them.",
     )
     parser.add_argument("--checkpoint", type=Path)
@@ -613,6 +869,14 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--physics-trace", action="store_true")
+    from s10_locomotion import stop_recovery_trials as studies
+
+    parser.add_argument("--v26-trial", nargs="+", choices=studies.TRIALS, default=[None])
+    parser.add_argument(
+        "--command-shape", nargs="+", choices=studies.SHAPES, dest="v26_trial", default=argparse.SUPPRESS
+    )
+    parser.add_argument("--leg-domain", choices=studies.DOMAINS, default="nominal")
+    parser.add_argument("--compact", action="store_true", help="Store peak PD windows and event rows.")
     parser.add_argument(
         "--stop-controller",
         nargs="+",
@@ -649,7 +913,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.holding_check:
         if (
-            args.task not in (None, bench.TASK, "Research-S10-Stage1V22-Drive")
+            args.task not in (None, *HOLD_TASKS)
             or args.checkpoint is not None
             or args.profiles is not None
             or args.suite != "standard"
@@ -658,18 +922,71 @@ def main(argv=None):
             or args.deceleration_noise != [None]
             or args.holding_trial != [None]
         ):
-            parser.error("--holding-check uses scripted V21/V22 Drive histories without a checkpoint.")
+            parser.error("--holding-check uses scripted V21–V26 Drive histories without a checkpoint.")
         args.task = args.task or bench.TASK
         args.physics_trace = True
     elif args.task is None:
         args.task = "Research-S10-Stage1V17-Drive"
+    unified = args.task == UNIFIED_TASK
+    if unified:
+        args.mode = args.mode or "drive"
+    elif args.mode or args.switch_at:
+        parser.error("--mode and --switch-at require Research-S10-Stage2V1-Unified.")
     if args.holding_trial != [None] and (
-        args.task not in (bench.TASK, "Research-S10-Stage1V22-Drive")
+        args.task not in (*HOLD_TASKS, *WALK_TASKS, UNIFIED_TASK)
         or args.deceleration_noise != [None]
         or len(set(args.holding_trial)) != len(args.holding_trial)
         or ("smooth" in args.holding_trial and args.task != bench.TASK)
     ):
-        parser.error("Use distinct V21/V22 Holding trials without deceleration noise. smooth requires V21.")
+        parser.error("Use distinct V21–V28 Holding trials without deceleration noise. smooth requires V21.")
+    if any(t in RATE_TRIALS for t in args.holding_trial) and args.task not in (
+        *HOLD_TASKS[3:],
+        *WALK_TASKS,
+        UNIFIED_TASK,
+    ):
+        parser.error("Rate filter comparison requires V24–V28.")
+    if any(t in SENSOR_TRIALS for t in args.holding_trial) and args.task not in (
+        *HOLD_TASKS[1:],
+        *WALK_TASKS,
+        UNIFIED_TASK,
+    ):
+        parser.error("Single-channel noise requires V22 or newer Drive, or V25–V28 Walk.")
+    if len(set(args.wheel_friction)) != len(args.wheel_friction) or any(
+        v is not None and not (0 <= v < math.inf) for v in args.wheel_friction
+    ):
+        parser.error("Select distinct finite, nonnegative wheel friction values.")
+    if args.holding_check and args.wheel_friction != [None]:
+        parser.error("Use --wheel-friction with policy evaluation.")
+    if args.v23_handover and (
+        args.task != "Research-S10-Stage1V22-Drive" or args.holding_check or args.stop_controller != ["baseline"]
+    ):
+        parser.error("Use --v23-handover with the baseline V22 Drive policy.")
+    if not 0 <= args.guard_noise <= 1 or (
+        args.guard_noise and not (args.v23_handover or args.task in (*HOLD_TASKS[2:], *WALK_TASKS, UNIFIED_TASK))
+    ):
+        parser.error("Guard noise needs the V23–V28 controller and a factor in [0,1].")
+    if args.v26_trial != [None]:
+        if args.task not in (HOLD_TASKS[-1], WALK_V26, WALK_V27, WALK_V28, UNIFIED_TASK) or args.holding_check:
+            parser.error("Fixed-policy trials require V26 Drive, V26–V28 Walk or Stage2 V1 Unified.")
+        if args.task in (WALK_V27, WALK_V28, UNIFIED_TASK) and any(v not in studies.SHAPES for v in args.v26_trial):
+            parser.error("V27–V28 Walk and Stage2 keep saved holding and PD settings. Choose a command shape only.")
+        if args.task != WALK_V26 and any(v in studies.FULL_YAW_RMS for v in args.v26_trial):
+            parser.error("The full yaw comparison is only available for V26 Walk.")
+        if (
+            args.leg_kd is not None
+            or args.solver_substeps
+            or args.deceleration_noise != [None]
+            or len(set(args.v26_trial)) != len(args.v26_trial)
+            or any(x not in (None, "baseline", "obs") for x in args.holding_trial)
+        ):
+            parser.error("Use distinct trial choices with baseline or obs, without separate solver/Kd/noise overrides.")
+        args.physics_trace = True
+    elif args.compact or args.leg_domain != "nominal":
+        parser.error("--compact and --leg-domain require --command-shape or --v26-trial.")
+    if args.leg_kd is not None or args.solver_substeps:
+        if args.holding_check or args.task not in (*HOLD_TASKS[1:], WALK_V26):
+            parser.error("PD diagnostics require a V22–V26 Drive or V26 Walk actor.")
+        args.physics_trace = True
     if args.repeats is None:
         args.repeats = 1 if args.holding_check else 3
     if args.batch_size is None:
@@ -699,15 +1016,21 @@ def main(argv=None):
     from s10_locomotion.tasks.locomotion.config.s10.stage1.sensor_control import HoldingWheelAction
 
     candidates = [
-        candidate_settings(wheel, legs, args, noise, trial)
-        for wheel, legs, noise, trial in product(
-            args.stop_controller, args.leg_controller, args.deceleration_noise, args.holding_trial
+        candidate_settings(wheel, legs, args, noise, trial, mu, variant)
+        for wheel, legs, noise, trial, mu, variant in product(
+            args.stop_controller,
+            args.leg_controller,
+            args.deceleration_noise,
+            args.holding_trial,
+            args.wheel_friction,
+            args.v26_trial,
         )
     ]
     if args.worker_batch is not None and len(candidates) != 1:
         parser.error("A worker requires exactly one evaluation candidate.")
-    if getattr(cfg, "stage1_revision", None) in (21, 22) and args.leg_controller != ["actor"]:
-        parser.error("V21/V22 use the built-in leg PD handover. Select --leg-controller actor.")
+    has_full_hold = getattr(cfg, "stage1_revision", None) in (21, 22, 23, 24, 25, 26, 27, 28)
+    if has_full_hold and args.leg_controller != ["actor"]:
+        parser.error("V21–V28 use the built-in leg PD handover. Select --leg-controller actor.")
     if issubclass(cfg.actions.wheel.class_type, HoldingWheelAction) and args.stop_controller != ["baseline"]:
         parser.error("This checkpoint already uses wheel Holding control. Evaluate it with --stop-controller baseline.")
     if any(name != "baseline" for name in args.stop_controller) and cfg.controller_variant != "C":
@@ -721,10 +1044,20 @@ def main(argv=None):
         cases = bench.holding_cases(args.terrains, args.repeats, args.seed)
         candidates[0].update(candidate="holding_check", leg_controller="scripted")
     else:
-        cases = make_cases(args.terrains, args.profiles or suite_profiles(args.suite), args.repeats, args.seed)
+        chosen = args.profiles or suite_profiles(args.suite)
+        if unified and args.switch_at and args.profiles is None:
+            chosen = [name for name in chosen if name != "forward_15"]
+        elif (args.task in WALK_TASKS or args.mode == "walk") and args.profiles is None:
+            chosen = [name for name in chosen if name != "forward_15"] + ["lateral_left", "lateral_right"]
+        cases = make_cases(args.terrains, chosen, args.repeats, args.seed)
+        if unified:
+            try:
+                configure_mode_sequence(cases, args.mode, args.switch_at, cfg.sim.dt * cfg.decimation)
+            except ValueError as exc:
+                parser.error(str(exc))
     for case in cases:
-        if (case.get("impulse") or {}).get("require_full") and cfg.stage1_revision not in (21, 22):
-            parser.error("A Full Holding impulse requires V21 or V22.")
+        if (case.get("impulse") or {}).get("require_full") and not has_full_hold:
+            parser.error("A Full Holding impulse requires V21 through V28.")
         for item in case["phases"]:
             for value, limits in zip(
                 item["command"],
@@ -740,6 +1073,12 @@ def main(argv=None):
     chunks = batches(cases, args.batch_size)
     metadata = {
         "protocol": PROTOCOL,
+        "trial_overrides": dict(
+            leg_kd=args.leg_kd,
+            solver_substeps=args.solver_substeps,
+            v23_handover=args.v23_handover,
+            guard_noise=args.guard_noise,
+        ),
         "protocol_sha256": protocol_digest(cases, args.seed, CRITERIA),
         "task": args.task,
         "checkpoint": str(args.checkpoint) if args.checkpoint else None,
@@ -771,6 +1110,10 @@ def main(argv=None):
         },
         "cases": cases,
     }
+    if args.v26_trial != [None]:
+        metadata["compact"] = args.compact
+        metadata["leg_delay_initialization"] = "empty_history_repeat_first_command_v1"
+        metadata["conditions"] = "See trial settings for each candidate."
     if args.holding_trial != [None]:
         metadata["conditions"] = "See the conditions recorded for each Holding trial."
     if args.holding_check:
@@ -839,9 +1182,14 @@ def main(argv=None):
                         for report in json.loads(batch.read_text())
                     )
             write_csv(args.output / "comparison.csv", sorted(comparison, key=lambda row: row["case_id"]))
+            if args.v26_trial != [None] and comparison:
+                from s10_locomotion.stop_recovery_trial_metrics import study_summary
+
+                version = "Stage2 V1" if unified else f"V{cfg.stage1_revision}"
+                study_summary(args.output, comparison, len(cases), version=version)
 
 
-def candidate_settings(wheel, legs, args, noise=None, trial=None):
+def candidate_settings(wheel, legs, args, noise=None, trial=None, mu=None, variant=None):
     brake = {"name": wheel}
     if wheel in HOLDING_BLEND_CONTROLLERS:
         brake["spring_blend_s"] = BLEND_S
@@ -869,12 +1217,37 @@ def candidate_settings(wheel, legs, args, noise=None, trial=None):
     if trial is not None:
         candidate.update(candidate=f"holding_{trial}", holding_trial=trial)
         sensors = "policy sensor noise on" if trial in ("obs", "both") else "sensor noise off"
+        if trial in SENSOR_TRIALS:
+            sensors = "policy noise only on " + SENSOR_TRIALS[trial]
+        if trial in RATE_TRIALS:
+            sensors = f"policy noise on, Wheel Holding actor gyro and encoder rate EMA {RATE_TRIALS[trial]} s"
         actions = "mean action"
         if trial in ("action", "both"):
             actions = "nominal-group leg exploration only during Wheel Holding"
             candidate["holding_action_scales"] = args.hold_scales
         handover = "V22 slow-release override" if trial == "smooth" else "native release"
+        if getattr(args, "v23_handover", False):
+            handover = "V23 handover on V22 policy"
         candidate["conditions"] = f"nominal dynamics, battery midpoint, delay off, {sensors}, {actions}, {handover}"
+    if mu is not None:
+        candidate["wheel_friction"] = mu
+        candidate["candidate"] += f"__mu_{mu}"
+    if variant:
+        from s10_locomotion.stop_recovery_trials import settings
+
+        candidate.update(settings(variant, args.leg_domain))
+        candidate["candidate"] += f"__{variant}"
+        sensors = "actor noise on" if trial == "obs" else "actor noise off"
+        version = "Stage2 V1" if args.task == UNIFIED_TASK else args.task.split("Stage1")[-1].split("-")[0]
+        candidate["conditions"] = (
+            f"{version} {variant}, {sensors}, "
+            f"mean actor, leg domain {args.leg_domain}, "
+            f"PD {candidate['pd_hz']} Hz, integration {candidate['integration_hz']} Hz"
+        )
+        if args.task in (WALK_V28, UNIFIED_TASK):
+            candidate["conditions"] += f", fixed leg Kd {candidate['nominal_leg_kd']}"
+    if getattr(args, "task", None) == UNIFIED_TASK:
+        candidate["locomotion_mode"] = args.mode
     return candidate
 
 
@@ -921,6 +1294,10 @@ def run_candidate(output, candidate, argv, chunks, metadata):
                         candidate["leg_controller"],
                     )
                 )
+            if "v26_trial" in candidate:
+                command.extend(("--v26-trial", candidate["v26_trial"]))
+            if "wheel_friction" in candidate:
+                command.extend(("--wheel-friction", str(candidate["wheel_friction"])))
             if "holding_trial" in candidate:
                 command.extend(("--holding-trial", candidate["holding_trial"]))
             if "deceleration_noise" in candidate:

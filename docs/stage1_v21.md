@@ -105,7 +105,7 @@ env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
 
 V21 키보드 Play의 기본 명령 크기와 한계는 전후진 1.5 m/s, 회전 1.0 rad/s다. 키에서 손을 떼거나 X를 누르면 정지한다. 기본 지도는 4m 타일 5행 × 5열이다. 평지, 요철, 파도, 오르막, 내리막을 한 열씩 배치하고 각 열에 난도 0%, 25%, 50%, 75%, 100%를 둔다. 외곽을 제외한 크기는 20m × 20m다.
 
-Newton 뷰어의 S10 Keyboard Control 창에서 **Body + legs**로 몸통과 다리 색을 바꾼다. **Reset color**는 Play의 기본 청회색으로 되돌린다. 바퀴와 원본 USD는 유지한다. 몸통 중심보다 월드 Z 방향으로 25cm 위에 반지름 4cm의 표시용 구가 따라다닌다. 파랑은 Moving, 노랑은 Deceleration, 주황은 Wheel Holding, 초록은 Full Holding, 빨강은 Recovery다. `--no-speed-ui`로 패널을 꺼도 상태 구는 유지된다.
+Newton 뷰어의 S10 Keyboard Control 창에서 **Body + legs**로 몸통과 다리 색을 바꾼다. **Reset color**는 Play의 기본 청회색으로 되돌린다. 바퀴와 원본 USD는 유지한다. 몸통 중심보다 월드 Z 방향으로 25cm 위에 반지름 4cm의 표시용 구가 따라다닌다. 초록은 Moving, 노랑은 Deceleration, 핑크는 Wheel Holding, 빨강은 Full Holding, 파랑은 Recovery다. `--no-speed-ui`로 패널을 꺼도 상태 구는 유지된다.
 
 기본 120초 정지와 회전 후 정지, 재출발, 외란을 함께 평가하는 명령이다. 600초 정지는 별도 선택 항목이며 기존 표준 평가에는 추가하지 않았다.
 

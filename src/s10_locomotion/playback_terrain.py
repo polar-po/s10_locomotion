@@ -51,7 +51,7 @@ def configure_sensor_playback_terrain(env_cfg):
     original = env_cfg.scene.terrain.terrain_generator
     if original is None or not {"flat", "low_rough", "slope", "slope_inv"}.issubset(original.sub_terrains):
         raise ValueError("Sensor-history playback requires the Stage1 terrain family.")
-    compact = env_cfg.stage1_revision in (18, 19, 20, 21, 22)
+    compact = env_cfg.stage1_revision in (18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28)
     # Only V18–20 used double-width flat and slope lanes.
     wide = env_cfg.stage1_revision in (18, 19, 20)
     wide_lane, narrow_lane = (2 / 8, 1 / 8) if wide else (0.2, 0.2)
@@ -103,7 +103,7 @@ def configure_sensor_playback_terrain(env_cfg):
 
 def configure_compact_terrain(env_cfg):
     """두 난도와 네 지형을 유지하고 v10+에서는 좁은 타일에 반복 경사를 배치합니다."""
-    if getattr(env_cfg, "stage1_revision", 0) in (17, 18, 19, 20, 21, 22):
+    if getattr(env_cfg, "stage1_revision", 0) in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         configure_sensor_playback_terrain(env_cfg)
         return
     original = env_cfg.scene.terrain.terrain_generator
