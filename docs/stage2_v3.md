@@ -2,6 +2,12 @@
 
 Task 이름은 `Research-S10-Stage2V3-Unified`다. V1의 주행·보행 모드와 정지 제어를 바탕으로 바퀴를 잡은 뒤에도 다리 12축의 자세 유지를 정책이 학습하게 한다. V1 체크포인트는 기존 Task로 재생한다. 두 버전의 관측 크기는 같지만 상태 표현과 제어 대상이 달라 서로의 체크포인트를 불러오지 않는다.
 
+## 2026-12-30 학습 결과
+
+[본 학습 요약](experiments/s10_stage2_v3_unified/2026-12-30_03-28-59_active_hold_scratch/summary.md)에서 7,000회 실행은 완료됐지만 마지막 500회 리셋 112,737건 중 90,435건이 비정상 종료였다. **V1이 비교 기준이다.** 최종 V3는 실패 분석에 사용한다.
+
+보존된 요약에 V1의 다리 고정 문구가 남아 있고 안정 중 Actor 표본과 기울기 표가 누락됐다. `Stage2/PPO/{Drive,Walk}/stable_actor_rows`와 `Stage2/Stable` 원본을 본다. [실험별 해석과 후속 후보](CODEX_HANDOFF_KO.md)에 근거를 정리했다.
+
 ## 무엇을 학습하는가
 
 | 관측 마지막 프레임의 57~59번 채널 | 제어 상태 | 액터에 학습 신호가 있는 축 |
@@ -62,16 +68,16 @@ bash scripts/train_stage2_v3.sh
 
 ## 재생 및 고정 평가
 
-기본 5000회 실행을 마친 뒤 아래 명령을 사용한다. 다른 반복 수라면 체크포인트를 직접 지정한다. M 키로 모드를 전환한다. 파란 구 하나는 바퀴 잠금 후 조정, 파란 구 두 개는 안정 유지다.
+아래는 보존된 7,000회 모델을 재생하는 명령이다. 새 5,000회 실행은 해당 폴더의 `model_4999.pt`를 쓴다. M 키로 모드를 전환한다. 파란 구 하나는 바퀴 잠금 후 조정, 파란 구 두 개는 안정 유지다.
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-checkpoint=$(find logs/rsl_rl/s10_stage2_v3_unified -path '*_active_hold_scratch/model_4999.pt' | sort | tail -n 1)
+checkpoint=logs/rsl_rl/s10_stage2_v3_unified/2026-12-30_03-28-59_active_hold_scratch/model_6999.pt
 test -f "$checkpoint" && env -u PYTHONPATH uv run --locked python scripts/play.py \
   --keyboard --task Research-S10-Stage2V3-Unified --checkpoint "$checkpoint"
 ```
 
-두 방향 모드 전환과 별도로 120초 정지, 급반전, 재출발, 외란을 검사한다. 각 명령에 `--plan`을 붙이면 체크포인트 없이도 설정을 확인할 수 있다. 이때 `--checkpoint "$checkpoint"`를 뺀다.
+아래 명령은 후속 평가 예시다. 두 방향 모드 전환과 별도로 120초 정지, 급반전, 재출발, 외란을 검사한다. V1과 비교할 때는 두 버전의 지형 목록과 명령 이력을 일치시킨다. 각 명령에 `--plan`을 붙이면 체크포인트 없이도 설정을 확인할 수 있다. 이때 `--checkpoint "$checkpoint"`를 뺀다.
 
 ```bash
 (

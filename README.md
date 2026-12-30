@@ -1,13 +1,36 @@
 # S10 Locomotion
 
-[Stage2 V1 통합 정책](docs/stage2_v1.md)은 하나의 정책에서 Drive와 Walk를 전환합니다. 실행은 `bash scripts/train_stage2_v1.sh`이며 학습·물리 성능은 검증 전입니다.
+Deep Robotics S10 휠레그 사족 로봇의 주행, 트롯 보행, 정지와 모드 전환을 연구합니다. Isaac Lab 3.0.0, Newton / MuJoCo Warp, RSL-RL을 사용합니다.
 
-현재 주행은 [V26 Drive](docs/stage1_v26.md), 보행은 [V28 Walk](docs/stage1_v28.md)입니다. V28 보행은 `bash scripts/train_stage1_v28.sh walk 5000`으로 처음부터 학습합니다. [V27 Walk](docs/stage1_v27.md)는 비교용으로 유지합니다.
+**2026-12-31 기준** · [새 세션 인수인계와 다음 실험](docs/CODEX_HANDOFF_KO.md) · [협업 규칙](AGENTS.md) · [설치 및 백업 복원](docs/environment.md) · [코드 구조](docs/architecture.md)
+
+| 선택 | 용도 | 기록 |
+|---|---|---|
+| [Stage2 V1](docs/stage2_v1.md) | 통합 정책 비교 기준. M 키로 주행·보행 전환 | [7,000회 학습](docs/experiments/s10_stage2_v1_unified/2026-12-29_01-17-03_unified_scratch/summary.md) |
+| [Stage2 V3](docs/stage2_v3.md) | 안정 상태에서도 다리 12축을 액터가 제어. 이동 성능 악화 원인 분석 중 | [7,000회 학습](docs/experiments/s10_stage2_v3_unified/2026-12-30_03-28-59_active_hold_scratch/summary.md) |
+| [Stage1 V26 Drive](docs/stage1_v26.md) / [V28 Walk](docs/stage1_v28.md) | 주행·보행 독립 비교군 | [V27 토크 재계산](docs/torque_replay.md) · [지면 추정 연구](docs/ground_study.md) |
+
+VS Code에서는 `~/s10/s10_locomotion`을 엽니다. 현재 연구 브랜치는 `meeting-stage2-v1`입니다. Git에 소스와 요약이 있고 로봇 USD, 모델, TensorBoard, 평가 원본은 별도 백업에 있습니다. 12월 30일 백업의 Git 번들을 사용하면 이후 추가된 문서도 [복원 절차](docs/environment.md)에 따라 반영합니다.
+
+### 통합 정책 재생
+
+복원 후 사용자가 V1을 확인할 때 쓰는 명령입니다. V3 재생은 [V3 문서](docs/stage2_v3.md)의 전용 Task와 모델을 함께 사용합니다. 초기 모드는 Drive이고, 정지 중 모드 변경은 다음 출발에 반영됩니다.
+
+```bash
+cd "$HOME/s10/s10_locomotion" &&
+env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard \
+  --task Research-S10-Stage2V1-Unified \
+  --checkpoint logs/rsl_rl/s10_stage2_v1_unified/2026-12-29_01-17-03_unified_scratch/model_6999.pt
+```
+
+## Stage1 과거 버전 기록
+
+이하 명령은 버전별 개발 기록입니다. 과거 실행의 일부 파일과 스크립트 경로는 정리됐습니다. 새 작업의 기준과 보존된 체크포인트는 [인수인계](docs/CODEX_HANDOFF_KO.md)에서 확인합니다.
 
 [Stage1 V22 Drive](docs/stage1_v22.md)에 다리 고정 해제, 정지 부하, 잡음 분포, 회전 자세 변경과 V21 대조 평가를 정리했습니다.
 
 **Stage1 V17**은 추정기 없는 5프레임 센서 Actor와 기본 PPO, 상대 위치 바퀴 제어, 명령 기준 정지를 사용합니다.
-Drive/Walk는 별도 Task이며 V16 이하의 코드·결과는 보존합니다. 새 바퀴 제어의 물리 안정성과 학습 성능은 아직 검증하지 않았습니다.
+Drive/Walk를 별도 Task로 구성했습니다. 당시의 바퀴 제어 설계와 이후 실험 결과를 구분해 보세요.
 [V17 설계·CPU 검증·물리 검사·실행 명령](docs/stage1_v17.md)을 확인하세요.
 V17 학습 명령은 `bash scripts/train_stage1_v17.sh both`입니다(주행→보행 각각 5000회, 새 학습). 먼저 문서의 새 제어 물리 검사 결과를 확인합니다.
 
@@ -38,13 +61,13 @@ v10도 `stage1/env_cfg_v10.py`와 `stage1/rewards_v10.py`로 관리합니다. �
 
 v10은 8m 피라미드를 반복하고 네 지형 모두 중앙 8×8m에서 균일 스폰합니다. `env -u PYTHONPATH .venv/bin/python scripts/view_terrain.py`로 물리 실행 없이 지형·스폰 HTML을 봅니다(`--row 9`: 최종 난도). 터미널은 보상·핵심 지표를 남기고 커리큘럼 단계는 변화할 때만 표시합니다. 상세 기록은 TensorBoard에 남습니다.
 
-## 이번 변경과 검증 범위
+## 초기 Stage1 변경과 검증 범위
 
 장시간 정지 경험, 개별 정지 품질 가점, 연속 수평·중립 자세 벌점, 좌우 데이터 증강, yaw 추종 및 급격한 명령 전환 경험을 보강했습니다. 보행은 이동 자세 벌점을 완화하고 스윙의 최악 발 높이 미달도 반영합니다. 입출력 차원·물리·지형·모터 설정은 유지합니다. 실제 학습 성과는 아직 검증하지 않았습니다. [최종 보상표와 입출력](docs/stage1.md)을 확인하세요.
 
 공통 설정은 `config/s10/base_env_cfg.py`와 `events.py`, 1단계 설계는 `stage1/`에서 관리합니다. 0단계·실패 v1 Task를 제거했고 이전 소스·실패 실행은 `results/source_snapshots/`, `results/retired_runs_20261204/`에 보관했습니다. 완료된 주행 v2·보행 v3 체크포인트와 로그는 기존 경로에 유지했습니다.
 
-## 사용자 실행 순서
+## 초기 Stage1 실행 순서
 
 ```bash
 cd /home/noh/s10/s10_locomotion
@@ -67,7 +90,7 @@ env -u PYTHONPATH uv run --locked python scripts/train.py --task Research-S10-St
 bash scripts/train_stage1.sh
 ```
 
-## 기존 성공 정책 재생
+## 초기 Stage1 정책 재생 기록
 
 ```bash
 env -u PYTHONPATH uv run --locked python scripts/play.py --keyboard --task Research-S10-Stage1-Drive --checkpoint logs/rsl_rl/s10_stage1_drive_v2/2026-12-03_22-52-37/model_2999.pt
@@ -87,11 +110,7 @@ v5 이어 학습은 커리큘럼 진행도와 지형 레벨도 복원합니다. 
 
 ## 공유용 학습 보고서
 
-학습 종료 후 요약·최종 지표·50회 구간별 추이(CSV·그림)·실제 실행 설정·출처를
-`docs/experiments/<실험명>/<실행명>/`에 자동 저장합니다.
-기존 `git add .` → `git commit` → `git push`로 소스와 보고서를 함께 올릴 수 있습니다.
-체크포인트·원본 TensorBoard·재생 조작 로그·영상은 계속 제외합니다.
-완료된 v10 주행·보행 보고서와 수동 내보내기 방법은 [학습 기록](docs/experiments/README.md)에 있습니다.
+[학습 기록](docs/experiments/README.md)에는 버전별 출력과 저장 위치를 정리했습니다. Stage2 요약은 `docs/experiments/<실험명>/<실행명>/summary.md`에 있습니다. 원본 TensorBoard, 체크포인트와 조작 기록은 Git에서 제외합니다.
 
 ## v13 정지 복원·회전 형상 개선
 

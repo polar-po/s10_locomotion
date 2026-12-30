@@ -2,6 +2,10 @@
 
 `Research-S10-Stage2V1-Unified`는 하나의 Actor와 하나의 Critic을 처음부터 학습한다. 외부에서 Drive 또는 Walk를 지정한다. Stage1의 독립 정책은 비교용으로 남겨 둔다. 주행 중 트롯을 섞는 제3의 모드, 지형에 따른 자동 선택과 지면 추정기 입력은 이번 범위에서 제외했다.
 
+## 현재 기준 실행
+
+[2026-12-29 본 학습](experiments/s10_stage2_v1_unified/2026-12-29_01-17-03_unified_scratch/summary.md)은 7,000회를 완료했다. V1은 전체 잠금이 있는 통합 비교군이다. [V3와의 비교 및 남은 과제](CODEX_HANDOFF_KO.md)를 함께 본다. 아래 새 학습 예시는 재생의 선행 조건이 아니다.
+
 ## 실행
 
 기존 Stage1 학습과 출력 디렉터리와 잠금 파일이 다르다. 두 작업은 같은 GPU를 사용할 수 있으므로 먼저 진행 중인 실행을 확인한다.
@@ -40,11 +44,11 @@ tail -n 80 -F logs/s10_stage2_v1.log
 
 ### 키보드 재생
 
-기본 5000회를 완료한 가장 최근 `unified_scratch` 실행을 선택한다. 다른 횟수로 학습했다면 해당 체크포인트 경로를 직접 지정한다.
+보존된 7,000회 실행의 마지막 모델을 사용한다. 새로 5,000회 학습한 경우에는 그 실행의 `model_4999.pt`를 지정한다.
 
 ```bash
 cd /home/noh/s10/s10_locomotion
-checkpoint=$(find logs/rsl_rl/s10_stage2_v1_unified -path '*_unified_scratch/model_4999.pt' | sort | tail -n 1)
+checkpoint=logs/rsl_rl/s10_stage2_v1_unified/2026-12-29_01-17-03_unified_scratch/model_6999.pt
 printf '%s\n' "$checkpoint"
 test -f "$checkpoint" && env -u PYTHONPATH uv run --locked python scripts/play.py \
   --keyboard --task Research-S10-Stage2V1-Unified --checkpoint "$checkpoint"
@@ -112,4 +116,4 @@ test -f "$checkpoint" && env -u PYTHONPATH uv run --locked python scripts/play.p
 - `Stage2/Drive`와 `Stage2/Walk`의 추종, 접촉 일치, HipX RMS, 200 Hz 토크 반전 빈도를 각 Stage1 대조군과 비교한다.
 - `Stage2/DriveToWalk`와 `Stage2/WalkToDrive`에서 시작·완료·중단·실패·관측 종료, 인계 중 최대 오차와 완료 후 2초 생존 건수를 함께 본다. 학습 마지막에 미결 상태가 남을 수 있다. 인계 완료는 명령과 진폭 기준이다.
 - `Stage2/Events`와 정지 직전 모드별 표로 자연 잠금과 준비된 잠금, 회복 및 재출발을 구분한다. `Stage2/PPO`는 정책이 본 모드별 유효 표본 수와 KL, advantage, Critic 오차를 담는다.
-- CPU 합성 검사로 설정과 전환 조건, 집계, 기존 경로를 확인했다. 미검증 항목은 GPU 실행, 학습 수렴, 실제 접촉·토크, 급전환·험지에서의 성능이다.
+- 12월 29일의 고정 평가에서 두 출발 모드별 8건씩 관측 종료까지 생존했다. 원본은 `results/stage2_drive_20261229_150128/study.md`와 `results/stage2_walk_20261229_150128/study.md`다. 이 범위에서 실제 모드 변경 여부는 개별 전환 기록으로 확인한다. 실물 성능은 미확인이다.
