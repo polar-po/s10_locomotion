@@ -47,6 +47,23 @@ def scripted_action(term, amplitude):
     return action
 
 
+def stable_ownership_metrics(wave, index):
+    """V3: wheel PD throughout Holding, actor legs even in the stable phase."""
+    if not wave:
+        return {}
+    valid = wave["valid"][:, index].astype(bool)
+    held = wave["mode"][:, index] == 2
+    stable = wave["full_holding"][:, index].astype(bool)
+    frozen = wave["legs_frozen"][:, index].astype(bool)
+    wheels = wave["wheels_held"][:, index].astype(bool)
+    mismatch = frozen | (held != wheels) | (stable & ~held)
+    return {
+        "ownership_checked_steps": int(valid.sum()),
+        "stable_checked_steps": int((valid & stable).sum()),
+        "ownership_mismatch_steps": int((valid & mismatch).sum()) if valid.any() else None,
+    }
+
+
 def handover_metrics(wave, index, decimation, event, physics_dt, outcome):
     """Measure only contiguous, valid physics substeps. Missing exposure stays unscored."""
     if not wave:

@@ -246,10 +246,11 @@ class SensorSpeedPanel(SpeedPanel):
         if self.display is not None:
             self.display.draw(imgui)
         elif hasattr(self.term, "full_hold"):
-            state = int(self.term.controller.state[0])
-            hold = "Full Holding" if self.term.full_hold.active[0] else "Wheel Holding"
-            version = "Stage2 V1" if hasattr(self.term, "walk_target") else f"V{self.term._env.cfg.stage1_revision}"
-            imgui.text(version + "  " + ("Moving", "Deceleration", hold, "Recovery")[state])
+            from s10_locomotion.playback_holding import display_indices, display_states, display_version
+
+            cfg = self.term._env.cfg
+            label = display_states(cfg)[int(display_indices(self.term)[0])][0]
+            imgui.text(display_version(cfg) + "  " + label)
         else:
             imgui.text("V17: fixed training bounds; immediate command changes.")
         if hasattr(self.term, "walk_target"):

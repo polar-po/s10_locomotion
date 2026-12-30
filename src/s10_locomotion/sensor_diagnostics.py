@@ -45,6 +45,9 @@ def control_snapshot(env):
             walk_requested=term.walk_requested.clone(),
             transition_active=term.transition_active.clone(),
         )
+    if hasattr(term, "v3_command_filter"):
+        # A small ramp sample can be a real movement request below the stop deadband.
+        snapshot["trial_stop"] = term.stop.clone()
     # Prefix additions to preserve existing trace fields and before/after timing.
     snapshot.update({f"diagnostic_{key}": value.clone() for key, value in sample_snapshot(term, local).items()})
     snapshot["diagnostic_recovery_causes"] = term.diagnostics.last_causes.clone()
@@ -56,6 +59,7 @@ class SensorControlTelemetry:
         if env.num_envs != 1:
             raise ValueError("Keyboard telemetry requires one environment.")
         self.env = env
+        self.stable_holding = getattr(getattr(env, "cfg", None), "stage2_revision", None) == 3
         self.output = Path(output).expanduser().resolve() if output is not None else None
         self._file = None
         if self.output is not None:
@@ -69,6 +73,11 @@ class SensorControlTelemetry:
                         "command_velocity_axes": ["vx_body_mps", "vy_body_mps", "yaw_body_radps"],
                         "velocity_estimator": False,
                         "modes": {"0": "Moving", "1": "Deceleration", "2": "Holding", "3": "Recovery"},
+                        **(
+                            {"diagnostic_full_holding_0": "Stable Holding (wheel PD, legs controlled by actor)"}
+                            if self.stable_holding
+                            else {}
+                        ),
                         "wheel_reference_units": "rad, unwrapped encoder",
                         "target_units": "rad for position_mapping=1; rad/s otherwise",
                         "torque_target_jump": (
@@ -167,11 +176,13 @@ class SensorControlTelemetry:
             modes = ("Moving", "Deceleration", "Holding", "Recovery")
             label = modes[int(state)]
             if state == 2 and "diagnostic_full_holding_0" in self.values:
-                label = "Full Holding" if self.values["diagnostic_full_holding_0"] else "Wheel Holding"
+                final_phase = "Stable Holding" if self.stable_holding else "Full Holding"
+                label = final_phase if self.values["diagnostic_full_holding_0"] else "Wheel Holding"
             imgui.text(f"State: {label} ({int(state)})")
         errors = [abs(self.values.get(f"diagnostic_hold_error_{i}", math.nan)) for i in range(4)]
         if state == 2 and all(math.isfinite(value) for value in errors):
-            imgui.text(f"Max frozen-angle error: {max(errors):.3f} rad")
+            kind = "wheel hold" if self.stable_holding else "frozen-angle"
+            imgui.text(f"Max {kind} error: {max(errors):.3f} rad")
         if not self._speed_history:
             imgui.text("Waiting for first completed step...")
             return

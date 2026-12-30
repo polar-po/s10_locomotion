@@ -3,12 +3,13 @@
 import numpy as np
 import torch
 
+from .command_shape import SHAPES as SHAPES
+from .command_shape import CommandShape as CommandShape
 from .wheel_control import EntryWindow as EntryWindow
 
 KD = {"kd100": 1.0, "kd125": 1.25, "kd175": 1.75, "kd200": 2.0}
 FULL_YAW_RMS = {"window_full045": 0.045}
 ENTRY = ("window", "window_after1", *FULL_YAW_RMS)
-SHAPES = ("step", "ramp", "scurve", "accel_ramp")
 TRIALS = ("original", *ENTRY, *SHAPES, *KD, "pd200x4", "pd400x2")
 DOMAINS = ("nominal", "gains", "delay", "varied")
 
@@ -31,54 +32,6 @@ def settings(trial, domain):
     if trial in FULL_YAW_RMS:
         spec["full_yaw_rms_radps"] = FULL_YAW_RMS[trial]
     return spec
-
-
-class CommandShape:
-    """Evaluation-only 50 Hz commands. Symmetric shapes have 0.20 s group delay."""
-
-    def __init__(self, reference, kind):
-        if kind not in SHAPES:
-            raise ValueError(kind)
-        self.accel_only = kind == "accel_ramp"
-        if self.accel_only:
-            self.value = torch.zeros_like(reference)
-            self.goal = torch.zeros_like(reference)
-            self.origin = torch.zeros_like(reference)
-            self.age = torch.zeros_like(reference, dtype=torch.long)
-            return
-        weights = {"step": [1], "ramp": [1] * 21, "scurve": np.convolve(np.ones(11), np.ones(11))}[kind]
-        self.weights = reference.new_tensor(weights)[:, None, None]
-        self.weights /= self.weights.sum()
-        self.history = reference.new_zeros((len(weights), *reference.shape))
-
-    def reset(self, ids):
-        if self.accel_only:
-            for field in (self.value, self.goal, self.origin, self.age):
-                field[ids] = 0
-            return
-        self.history[:, ids] = 0
-
-    def update(self, requested):
-        if self.accel_only:
-            # Per axis, pass braking immediately. Start increasing speed from
-            # the current output, or from zero when the direction changes.
-            changed = requested != self.goal
-            start = torch.where(requested * self.value < 0, 0.0, self.value)
-            start = torch.where(requested.abs() <= start.abs(), requested, start)
-            self.origin.copy_(torch.where(changed, start, self.origin))
-            self.goal.copy_(requested)
-            self.age.copy_(torch.where(changed, 1, self.age + 1).clamp_max(21))
-            ramp = torch.lerp(self.origin, requested, self.age.to(requested.dtype) / 21)
-            self.value.copy_(torch.where(self.age == 21, requested, ramp))
-            return self.value.clone(), (requested == 0).all(1)
-        self.history = self.history.roll(1, dims=0)
-        self.history[0].copy_(requested)
-        value = (self.history * self.weights).sum(0)
-        # Preserve exact constant commands. An incidental zero in a reversal is not a stop.
-        fixed = (self.history == requested).all(0)
-        value = torch.where(fixed, requested, value)
-        stop = (self.history == 0).all(2).all(0)
-        return value, stop
 
 
 def motor_draws(cases, cfg, domain, kd, *, fixed_kd=None):

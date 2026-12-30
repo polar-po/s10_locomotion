@@ -100,7 +100,7 @@ class HoldingLegAction(JointPositionAction):
                     27: WalkReversals,
                     28: WalkReversals,
                 }[env.cfg.stage1_revision]
-                if getattr(env.cfg, "stage2_revision", None) == 1:
+                if getattr(env.cfg, "stage2_revision", None) in (1, 3):
                     from ..stage2.metrics import ModeReversals
 
                     counter_type = ModeReversals
@@ -128,7 +128,11 @@ class HoldingLegAction(JointPositionAction):
         if hasattr(self.motor, "reversals"):
             self.motor.reversals.begin(term)
         self.previously_held.copy_(self.held)
-        self.held.copy_(h.active)
+        active_legs = getattr(h, "active_legs", False)
+        if active_legs:
+            self.held.zero_()
+        else:
+            self.held.copy_(h.active)
         self.motor.frozen.copy_(self.held)
         super().process_actions(actions)
         # PPO provides the behavior mean for this step. In deterministic play
@@ -143,7 +147,11 @@ class HoldingLegAction(JointPositionAction):
         # V21 takes the first command on entry and release without filtering.
         adjust = (term.controller.holding & ~h.active & (h.age > 0))[:, None]
         start, mean_start = self.previous_target, h.mean_target
-        if h.smooth_enabled:
+        if active_legs:
+            # V3 has no leg hand-off. The same filter runs uninterrupted through
+            # stable entry, renewed adjustment and re-entry.
+            adjust = (term.controller.holding & (h.wheel_age > 0))[:, None]
+        elif h.smooth_enabled:
             # Full masks the actor. Its old conditional mean cannot seed this
             # transition. Anchor both filters at the last physically held target.
             resume = (term.controller.holding & h.slow_release)[:, None]
@@ -151,7 +159,7 @@ class HoldingLegAction(JointPositionAction):
             mean_start = torch.where(resume, h.target, mean_start)
             adjust = adjust | resume
         gain = self.filter_gain
-        if hasattr(h, "capture_fraction"):
+        if not active_legs and hasattr(h, "capture_fraction"):
             # Still actor-controlled until the latch. Keep a nonzero response
             # and cancel the taper if the guard fails or the command changes.
             gain = gain * (1 - 0.8 * h.capture_fraction[:, None])
@@ -430,4 +438,8 @@ class LoadAwareFullHolding(FullHolding):
 
 def holding_mapping(env):
     term = env.command_manager.get_term("base_velocity")
+    if getattr(term.full_hold, "active_legs", False):
+        wheel = term.controller.holding
+        stable = term.full_hold.active
+        return torch.stack((~wheel, wheel & ~stable, wheel & stable), dim=1).float()
     return torch.cat((term.controller.mapping_observation(), term.full_hold.active[:, None].float()), 1)

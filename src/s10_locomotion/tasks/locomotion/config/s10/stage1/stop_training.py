@@ -40,7 +40,9 @@ def mixed_policy_sensor(env, sensor, amplitude, asset_cfg=None, wheel_asset_cfg=
 
 def filtered_rate(term, sensor, value, step, dt, tau):
     """Filter new actor measurements only. Guard, PD and critic inputs bypass this function."""
-    active = term.stop & term.controller.holding & ~term.full_hold.active & ~term.full_hold.released
+    active = term.stop & term.controller.holding
+    if not getattr(term.full_hold, "active_legs", False):
+        active = active & ~term.full_hold.active & ~term.full_hold.released
     state = term.rate_history.get(sensor)
     if state is None:
         old, prior, last = value, torch.zeros_like(active), -1

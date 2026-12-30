@@ -96,6 +96,10 @@ class SensorControlCommand(CommandTerm):
             from .full_holding import FullHolding, LoadAwareFullHolding
 
             latch = LoadAwareFullHolding if env.cfg.stage1_revision in (23, 24, 25, 26, 27, 28) else FullHolding
+            if getattr(env.cfg, "stage2_revision", None) == 3:
+                from ..stage2.stable_holding import StableHolding
+
+                latch = StableHolding
             self.full_hold = latch(q, env.step_dt, env.cfg.full_hold)
             self.diagnostics.full_detail = True
             self.diagnostics.revision = env.cfg.stage1_revision

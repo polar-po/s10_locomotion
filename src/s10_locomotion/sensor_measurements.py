@@ -213,12 +213,16 @@ def sample_snapshot(term, local=None):
                 c.state == c.DECELERATION, (c.good_ticks / c.count).clamp_max(1), result["entry_progress"]
             )
             result["full_yaw_ok"] = h.yaw_ok
+        if getattr(h, "active_legs", False):
+            result["leg_position_rad"] = leg_q
         result["full_holding"] = h.active
         result["leg_release"] = h.released
         if h.smooth_enabled or h.trace_releases:
             result["leg_release_causes"] = h.release_causes
             result["leg_release_slow"] = h.slow_release
-            result["leg_release_filtered"] = h.slow_release & h.smooth_enabled
+            result["leg_release_filtered"] = h.slow_release & (
+                h.smooth_enabled and not getattr(h, "active_legs", False)
+            )
         result["full_ready_motion"] = h.ready_motion
         result["full_checks"] = h.checks
         result["full_span_m"] = h.span

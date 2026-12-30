@@ -6,6 +6,17 @@ import gymnasium as gym
 from . import agents
 
 gym.register(
+    id="Research-S10-Stage2V3-Unified",
+    entry_point="isaaclab.envs:ManagerBasedRLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.stage2.env_cfg_v3:S10Stage2V3EnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.stage2.env_cfg_v3:S10Stage2V3PPORunnerCfg",
+        "default_agent": "rsl_rl",
+    },
+)
+
+gym.register(
     id="Research-S10-Stage2V1-Unified",
     entry_point="isaaclab.envs:ManagerBasedRLEnv",
     disable_env_checker=True,

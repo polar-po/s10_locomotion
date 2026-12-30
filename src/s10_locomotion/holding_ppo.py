@@ -19,15 +19,19 @@ def standardized(a):
 class Stage2ModeStats:
     """Partition the original rollout by the mode seen when each action was sampled."""
 
-    def __init__(self, policy, actor_rows, critic_rows, advantage):
-        from .sensor_symmetry import STAGE2_FRAME_SIZE, STAGE2_MODE
+    def __init__(self, policy, actor_rows, critic_rows, advantage, *, stable_holding=False):
+        from .sensor_symmetry import STAGE2_FRAME_SIZE, STAGE2_MODE, STAGE2_STABLE
 
-        self.mode = policy[:, -STAGE2_FRAME_SIZE:][:, STAGE2_MODE].detach()
-        self.totals = policy.new_zeros((2, 9), dtype=torch.float32)
+        latest = policy[:, -STAGE2_FRAME_SIZE:].detach()
+        self.mode = latest[:, STAGE2_MODE]
+        self.stable_holding = stable_holding
+        self.totals = policy.new_zeros((2, 10 if stable_holding else 9), dtype=torch.float32)
         # Count distinct rollout rows once, before independent PPO permutations.
         self.totals[:, 0] = self.mode[actor_rows].sum(0)
         self.totals[:, 1] = self.mode[critic_rows].sum(0)
         self._sum(actor_rows, 2, advantage, advantage.square())
+        if stable_holding:
+            self._sum(actor_rows, 9, latest[actor_rows, STAGE2_STABLE])
 
     @torch.no_grad()
     def _sum(self, rows, start, *values):
@@ -44,11 +48,13 @@ class Stage2ModeStats:
         if distributed:
             dist.all_reduce(self.totals)
         for name, totals in zip(("Drive", "Walk"), self.totals.tolist(), strict=True):
-            actor, critic, advantage, square, n_actor, kl, entropy, n_critic, error = totals
+            actor, critic, advantage, square, n_actor, kl, entropy, n_critic, error = totals[:9]
             prefix = f"Stage2/PPO/{name}/"
             output[prefix + "actor_rows"] = actor
             output[prefix + "critic_rows"] = critic
             output[prefix + "full_rows"] = critic - actor
+            if self.stable_holding:
+                output[prefix + "stable_actor_rows"] = totals[9]
             if actor:
                 mean = advantage / actor
                 output[prefix + "advantage_mean"] = mean
@@ -81,6 +87,31 @@ def adapt_lr(alg, old_params, new_params):
     for group in alg.optimizer.param_groups:
         group["lr"] = alg.learning_rate
     return kl
+
+
+def _sample_actor_gradients(alg, surrogate, weighted_smooth):
+    """Measure two contributions before global clipping, without touching optimizer gradients."""
+    params = tuple(p for p in alg.actor.parameters() if p.requires_grad)
+
+    def vector(loss):
+        grads = torch.autograd.grad(loss, params, retain_graph=True, allow_unused=True)
+        # The deterministic smoothness branch has no gradient on Gaussian std.
+        return torch.cat(
+            [g.flatten() if g is not None else p.new_zeros(p.numel()) for p, g in zip(params, grads, strict=True)]
+        ).float()
+
+    gradients = torch.stack((vector(surrogate), vector(weighted_smooth)))
+    if alg.is_multi_gpu:
+        dist.all_reduce(gradients)
+        gradients.div_(dist.get_world_size())
+    norms = gradients.norm(dim=1)
+    product = torch.dot(gradients[0], gradients[1])
+    ppo, smooth, dot = torch.cat((norms, product[None])).tolist()
+    prefix = "Stage2/PPO/Gradient/"
+    alg.update_stats[prefix + "surrogate_norm"] = ppo
+    alg.update_stats[prefix + "smooth_norm"] = smooth
+    if ppo and smooth:
+        alg.update_stats[prefix + "cosine"] = max(-1.0, min(1.0, dot / (ppo * smooth)))
 
 
 def update_holding(alg):
@@ -116,8 +147,14 @@ def update_holding(alg):
     returns = storage.returns.flatten(0, 1)
     adv = (returns - values)[actor_rows].flatten()
     modes = None
+    sample_gradients = False
     if getattr(alg, "stage2", False):
-        modes = Stage2ModeStats(obs["policy"], actor_rows, critic_rows, adv)
+        stable = getattr(alg, "stable_holding", False)
+        modes = Stage2ModeStats(obs["policy"], actor_rows, critic_rows, adv, stable_holding=stable)
+        if stable and n_actor and smoother is not None:
+            # First minibatch every 25 updates. Reuse the graph and the existing perturbation.
+            sample_gradients = getattr(alg, "_gradient_interval", 0) == 0
+            alg._gradient_interval = (getattr(alg, "_gradient_interval", 0) + 1) % 25
     if n_actor and not alg.normalize_advantage_per_mini_batch:
         adv = standardized(adv)
     actions = storage.actions.flatten(0, 1)
@@ -163,8 +200,12 @@ def update_holding(alg):
                         totals["symmetry"] += mirror.detach()
                     if smoother is not None:
                         smooth = smoother.loss(alg.actor, batch)
-                        loss = loss + smoother.p["coefficient"] * smooth
+                        weighted_smooth = smoother.p["coefficient"] * smooth
+                        loss = loss + weighted_smooth
                         totals["smoothness"] += smooth.detach()
+            if sample_gradients:
+                _sample_actor_gradients(alg, surrogate, weighted_smooth)
+                sample_gradients = False
             alg.optimizer.zero_grad(set_to_none=True)
             loss.backward()
             if alg.is_multi_gpu:

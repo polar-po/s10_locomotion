@@ -16,11 +16,12 @@ def settling_weight(term, p):
     allowed = (
         term.stop
         & ((c.state == c.DECELERATION) | c.holding)
-        & ~term.full_hold.active
         & ~term.preparing
         & (term.pending_disturbance == 0)
         & ~term.full_hold.released
     )
+    if not getattr(term.full_hold, "active_legs", False):
+        allowed &= ~term.full_hold.active  # Legacy Full Holding has no actor-owned joints.
     if getattr(getattr(term, "cfg", None), "walking", False):
         allowed &= term.gait_amplitude <= 0
     speed = tensor(term.robot.data.root_lin_vel_w)[:, :2].norm(dim=1)

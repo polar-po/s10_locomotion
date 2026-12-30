@@ -181,6 +181,7 @@ def record_study(output, reports, arrays, waveform, draws, tick, dt):
 
 def study_summary(output, comparison, planned, version="V26"):
     """Summarize available cases, including failures. Null event times stay missing."""
+    final_phase = "Stable" if version == "Stage2 V3" else "Full"
     lines = [
         f"# {version} 비교",
         "",
@@ -189,7 +190,7 @@ def study_summary(output, comparison, planned, version="V26"):
         "첫 목표 0은 첫 PD 시점의 다리 12축 목표가 전부 0 rad였던 사례 수다.",
         "변위와 가속도는 각 케이스의 명령 전환별 최대값 중 중앙값이다. 지연과 미도달은 command_changes.csv에 남는다.",
         "",
-        "| 조건 | 관측/계획 | 완료 | 정지 | Wheel | Full | Recovery | 첫 목표 0 | 반전 첫 20 ms/이후 | "
+        f"| 조건 | 관측/계획 | 완료 | 정지 | Wheel | {final_phase} | Recovery | 첫 목표 0 | 반전 첫 20 ms/이후 | "
         "반전 원본/5 ms | 연속 쌍 원본 | "
         "정지 변위 m | XY 가속도 m/s² | yaw 가속도 rad/s² |",
         "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",

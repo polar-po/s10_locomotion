@@ -55,7 +55,7 @@ class ModeReversals(WalkReversals):
 class ModeMetrics:
     """State transitions occur after sampling the previous completed control interval."""
 
-    def __init__(self, ref, dt, live):
+    def __init__(self, ref, dt, live, *, active_legs=False):
         def block(labels, names):
             buf = torch.zeros((len(labels), len(names)), dtype=torch.float64, device=ref.device)
             for label, row in zip(labels, buf.unbind(), strict=True):
@@ -63,6 +63,21 @@ class ModeMetrics:
                     live[f"unified/{label}/{name}"] = cell
             return buf
 
+        self.stable = None
+        if active_legs:
+            self.stable = block(
+                ("Stable",),
+                (
+                    "frames",
+                    "leg_speed_sq",
+                    "leg_torque_sq",
+                    "target_jump",
+                    "jump_frames",
+                    "anchored_frames",
+                    "pose_drift_rad",
+                    "over_release",
+                ),
+            )[0]
         self.dt = dt
         self.steps = round(2.0 / dt)
         self.motion = block(
@@ -238,6 +253,26 @@ class ModeMetrics:
         target = s["leg_pd_applied_rad"]
         velocity = s["joint_velocity"][:, :12]
         jump = (target - self.last_target).abs().amax(1)
+        if self.stable is not None:
+            h = t.full_hold
+            stable = valid & h.active
+            anchored = valid & h.first_stable_valid & t.controller.holding
+            drift = (s["leg_position_rad"] - h.first_stable_pose).abs().amax(1)
+            jumps = stable & self.known
+            self.stable.add_(
+                torch.stack(
+                    (
+                        stable.sum(),
+                        torch.where(stable, velocity.square().mean(1), 0.0).sum(),
+                        torch.where(stable, s["torque"][:, :12].square().mean(1), 0.0).sum(),
+                        torch.where(jumps, jump, 0.0).sum(),
+                        jumps.sum(),
+                        anchored.sum(),
+                        torch.where(anchored, drift, 0.0).sum(),
+                        (anchored & (drift >= h.p["release_joint"])).sum(),
+                    )
+                )
+            )
         acceleration = (velocity - self.last_vel).abs().amax(1) / self.dt
         peak = torch.stack(
             (

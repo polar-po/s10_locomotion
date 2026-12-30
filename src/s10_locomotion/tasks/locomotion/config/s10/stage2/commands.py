@@ -2,7 +2,9 @@
 
 import torch
 
-from ..stage1.commands import indices, stopped
+from s10_locomotion.command_shape import ACCEL_SAMPLES, CommandShape
+
+from ..stage1.commands import effective_stop_command, indices, stopped
 from ..stage1.sensor_control import SensorControlCommand
 from ..stage1.stop_training import DRIVE_STOP, HOLD_ONLY, INITIAL_STOP, BalancedStopTrainingCommand
 from .curriculum import REPEAT, TO_DRIVE, TO_WALK, WALK, schedule
@@ -18,6 +20,8 @@ class UnifiedControl(SensorControlCommand):
         self.walk_requested = self.mode.request
         self.transition_active = self.mode.active
         self.extended_play = False
+        if getattr(env.cfg, "stage2_revision", None) == 3:
+            self.v3_command_filter = CommandShape(self.requested, env.cfg.command_profile)
 
     def set_walk_mode(self, walk):
         """Accept a bool or a vector for independent, simultaneous requests."""
@@ -29,6 +33,40 @@ class UnifiedControl(SensorControlCommand):
     def set_command(self, value):
         # The target may belong to the other mode. Resolve it at the policy boundary.
         self.requested.copy_(torch.as_tensor(value, device=self.device, dtype=self.requested.dtype))
+
+    def _update_command(self):
+        if not hasattr(self, "v3_command_filter"):
+            return super()._update_command()
+        # The stop deadband belongs to the user's intent. A small ramp sample
+        # must not restart the stop timer or freeze the wheels during a reversal.
+        request = self.requested
+        if not self.extended_play:
+            bounds = torch.where(self.walk_target[:, None], self.mode.walk, self.mode.drive)
+            request = request.clamp(-bounds, bounds)
+        else:
+            request = request.clone()
+            request[:, 1].masked_fill_(~self.walk_target, 0.0)
+        # Keep the original lateral intent until ModeTransition has retired
+        # the last Walk swing. A parked Drive ignores a lateral-only command.
+        side_exit = ~self.walk_target & (self.mode.request | self.mode.active) & ~stopped(self.mode.previous)
+        request[:, 1] = torch.where(side_exit, self.requested[:, 1], request[:, 1])
+        command, stop = self.v3_command_filter.update(effective_stop_command(request))
+        self.vel_command_b.copy_(command)
+        self.stop.copy_(stop)
+        retiring = ~self.walk_target & (self.gait_amplitude > 0)
+        self._advance_sensor_control()
+        # A fast Drive→Walk hand-off overrides all axes. Walk→Drive can
+        # limit only some axes until the final swing has retired.
+        slowdown = self.mode.request & (self.mode.remaining > 0)
+        clipped = retiring[:, None] & ((command - self.command).abs() > 1e-6)
+        self.v3_command_filter.sync_overridden_axes(slowdown[:, None] | clipped, self.command)
+
+    def _reset_profile(self, ids):
+        if hasattr(self, "v3_command_filter"):
+            self.v3_command_filter.reset(ids)
+            # An explicit env.reset() can expose an observation before the
+            # first compute(). Preview its first sample without advancing peers.
+            self.vel_command_b[ids] = self.vel_command_b[ids] / ACCEL_SAMPLES
 
     def _update_gait(self, dt):
         command, stop = self.mode.update(
@@ -42,7 +80,9 @@ class UnifiedControl(SensorControlCommand):
         # method and calls SensorControlCommand.reset directly after planning a spawn.
         ids = indices(self._env, env_ids)
         self.mode.reset(ids)
-        return super().reset(ids)
+        extras = super().reset(ids)
+        self._reset_profile(ids)
+        return extras
 
 
 class UnifiedCommand(BalancedStopTrainingCommand, UnifiedControl):
@@ -60,7 +100,9 @@ class UnifiedCommand(BalancedStopTrainingCommand, UnifiedControl):
         self.switch_at_rest = torch.zeros_like(self.stop)
         self.stop_during_switch = torch.zeros_like(self.stop)
         self.shared_speed = torch.zeros_like(self.stop)
-        self.mode_stats = ModeMetrics(self.time_left, env.step_dt, self.coverage.live)
+        self.mode_stats = ModeMetrics(
+            self.time_left, env.step_dt, self.coverage.live, active_legs=getattr(self.full_hold, "active_legs", False)
+        )
         # Command probabilities conditioned on a nonzero request (x, y, yaw, mixed).
         self.drive_cdf = self.requested.new_tensor((0.50, 0.0, 0.15, 0.15)).cumsum(0)
         self.walk_cdf = self.requested.new_tensor(cfg.command_allocation[1:]).cumsum(0)
@@ -89,6 +131,7 @@ class UnifiedCommand(BalancedStopTrainingCommand, UnifiedControl):
         self.switch_at_rest[ids] = one_stop & (draws[3] < 0.25)
         self.stop_during_switch[ids] = one_stop & (draws[3] >= 0.25) & (draws[3] < 0.50)
         extras = super().reset(ids)
+        self._reset_profile(ids)
         # The reset observation precedes compute() on the first physical episode.
         self.mode.previous[ids] = self.command[ids]
         return extras

@@ -97,10 +97,14 @@ class S10Stage2V1EnvCfg(S10Stage1WalkV28EnvCfg):
         r = self.rewards.posture
         return r.func is rewards_v1.posture and 0 < r.params["drive_moving_weight"] < math.inf
 
+    def _expected_stage2_revision(self):
+        return 1
+
     def validate_control_contract(self):
         super().validate_control_contract()
-        if self.stage2_revision != 1:
-            raise ValueError("Stage2V1 requires stage2_revision=1.")
+        expected = self._expected_stage2_revision()
+        if self.stage2_revision != expected:
+            raise ValueError(f"Stage2V{expected} requires stage2_revision={expected}.")
         for group in (self.observations.policy, self.observations.critic):
             if (
                 group.gait_frequency.func is not gait_frequency

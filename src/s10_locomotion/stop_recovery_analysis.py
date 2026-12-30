@@ -194,7 +194,29 @@ def turn_metrics(command, velocity, trace):
     return metrics
 
 
-def analyze_case(rows, index, case, dt, event, outcome, criteria=None):
+def stable_posture_drift(q, held, stable, dt):
+    """Keep the first observed pose through re-adjustments while the same wheel hold continues."""
+    metrics = {"stable_leg_drift_peak_rad": None, "stable_leg_drift_observed_s": None}
+    for seconds in (5, 30, 60):
+        metrics[f"stable_leg_drift_{seconds}s_rad"] = None
+    for left, right in runs(held, np.zeros_like(held)):
+        entries = np.flatnonzero(stable[left:right])
+        if not len(entries):
+            continue
+        start = left + entries[0]
+        drift = np.abs(q[start:right] - q[start]).max(axis=1)
+        metrics["stable_leg_drift_observed_s"] = max(metrics["stable_leg_drift_observed_s"] or 0, (len(drift) - 1) * dt)
+        if len(drift) > 1:
+            metrics["stable_leg_drift_peak_rad"] = max(metrics["stable_leg_drift_peak_rad"] or 0, float(drift.max()))
+        for seconds in (5, 30, 60):
+            offset = round(seconds / dt)
+            if offset < len(drift):
+                key = f"stable_leg_drift_{seconds}s_rad"
+                metrics[key] = max(metrics[key] or 0, float(drift[offset]))
+    return metrics
+
+
+def analyze_case(rows, index, case, dt, event, outcome, criteria=None, *, active_legs=False):
     criteria = CRITERIA if criteria is None else criteria
     valid = np.asarray(rows["valid"][:, index], dtype=bool)
     n = int(valid.sum())
@@ -340,7 +362,11 @@ def analyze_case(rows, index, case, dt, event, outcome, criteria=None):
                     downhill_m=float((points[-1] - points[0]) @ downhill) if downhill is not None else None,
                 )
                 if name == "FullHolding":
-                    if "diagnostic_leg_pd_applied_rad" in trace and "diagnostic_full_target_rad" in trace:
+                    if (
+                        not active_legs
+                        and "diagnostic_leg_pd_applied_rad" in trace
+                        and "diagnostic_full_target_rad" in trace
+                    ):
                         delivered = trace["diagnostic_leg_pd_applied_rad"][start:end, 0]
                         latched = trace["diagnostic_full_target_rad"][start:end, 0]
                         state_intervals[-1]["latch_error_peak_rad"] = float(abs(delivered - latched).max())
@@ -349,7 +375,7 @@ def analyze_case(rows, index, case, dt, event, outcome, criteria=None):
                     )
                     state_intervals[-1].update(full_load(interval_torque, dt))
                     if end < n and mode[end] == 2 and mask[end] and not reset[end]:
-                        state_intervals[-1]["end_reason"] = "leg_release"
+                        state_intervals[-1]["end_reason"] = "stable_exit" if active_legs else "leg_release"
                         state_intervals[-1].update(release_metrics(trace, end, dt, full, mask, reset, gyro))
     causes = {
         name: sum(name in (item["causes"] or []) for item in recovery_events)
@@ -461,9 +487,12 @@ def analyze_case(rows, index, case, dt, event, outcome, criteria=None):
             wheel_only_s=float(((mode == 2) & ~full & mask).sum() * dt),
             full_longest_s=max((s["observed_s"] for s in blocks), default=None),
             full_displacement_max_m=max((s["max_displacement_m"] for s in blocks), default=None),
-            full_to_adjust=sum(s["end_reason"] == "leg_release" for s in blocks),
+            full_to_adjust=sum(s["end_reason"] in ("leg_release", "stable_exit") for s in blocks),
             full_to_recovery=sum(s["end_mode"] == 3 for s in blocks),
         )
+        if active_legs:
+            held = (mode == 2) & mask & ~reset
+            summary.update(stable_posture_drift(trace["diagnostic_leg_position_rad"][:, 0], held, full, dt))
     return finite_json(
         {
             "case": case,
@@ -489,10 +518,11 @@ def write_csv(path, rows):
 def write_report(output, reports, metadata):
     output = Path(output)
     task = metadata.get("task", "")
+    stable = metadata.get("stage2_revision") == 3 or "Stage2V3-" in task
     trial = metadata.get("trial_overrides", {})
     version = next((v for v in ("V28", "V27", "V26", "V25", "V24", "V23", "V22") if v in task), "V21")
     if "locomotion_mode" in metadata:
-        version = "Stage2 V1"
+        version = "Stage2 V3" if stable else "Stage2 V1"
     if trial.get("v23_handover"):
         version = "V22 정책 + V23 인계"
     rows = [report["summary"] for report in reports]
@@ -579,7 +609,13 @@ def write_report(output, reports, metadata):
         "|---|---|---:|---:|---:|---:|---:|",
     ]
     if "locomotion_mode" in metadata:
-        lines[5:5] = [f"Stage2 V1 시작 모드는 {metadata['locomotion_mode']}입니다."]
+        lines[5:5] = [f"{version} 시작 모드는 {metadata['locomotion_mode']}입니다."]
+        if stable:
+            lines[5:5] = [
+                f"명령 처리 방식은 `{metadata.get('command_shape', 'accel_ramp')}`입니다.",
+                "V3의 full_* 및 FullHolding 기록은 Stable Holding을 뜻합니다. "
+                "다리는 계속 액터가 제어하며 바퀴만 PD로 고정합니다.",
+            ]
         switches = [{"case_id": r["case"]["id"], **s} for r in reports for s in r.get("mode_switches", ())]
         if switches:
             write_csv(output / "mode_switches.csv", switches)
@@ -615,16 +651,19 @@ def write_report(output, reports, metadata):
             f"{fmt(row['recovery_entries_per_stop_min_mean'])} |"
         )
     if any("full_entries" in row for row in rows):
+        final_name = "안정 유지" if stable else "다리 고정"
+        phase = "안정" if stable else "고정"
+        exit_name = "재조정" if stable else "다리 해제"
         lines.extend(
             (
                 "",
-                f"## {version} 다리 고정",
+                f"## {version} {final_name}",
                 "",
-                "바퀴 Holding 전체 구간에는 다리 고정이 포함된다. 아래 두 시간은 서로 겹치지 않는다. "
-                "고정한 뒤의 개별 변위와 토크는 fullholding_intervals.csv에 기록한다.",
+                f"바퀴 Holding 전체 구간에는 {final_name} 구간이 포함된다. 아래 두 시간은 서로 겹치지 않는다. "
+                "각 구간의 변위와 토크는 fullholding_intervals.csv에 기록한다.",
                 "",
-                "| 조건 | 고정한 정지 / 정지 | 조정 s | 고정 s | 최장 고정 s | 최대 고정 변위 m | "
-                "다리 해제 / Recovery |",
+                f"| 조건 | {phase} 진입 / 정지 | 조정 s | {phase} s | 최장 {phase} s | 최대 {phase} 변위 m | "
+                f"{exit_name} / Recovery |",
                 "|---|---:|---:|---:|---:|---:|---:|",
             )
         )
@@ -635,15 +674,42 @@ def write_report(output, reports, metadata):
                     f"{row['wheel_only_s']:.2f} | {row['full_holding_s']:.2f} | {fmt(row['full_longest_s'])} | "
                     f"{fmt(row['full_displacement_max_m'])} | {row['full_to_adjust']} / {row['full_to_recovery']} |"
                 )
-        if any(row.get("full_to_adjust") for row in rows):
+        if stable:
             lines += [
                 "",
-                "### 다리 고정 해제 직후",
+                "### 첫 안정 자세에서 벗어난 각도와 제어권 검사",
+                "",
+                "바퀴 고정이 이어지는 동안 첫 안정 시점의 실제 다리 각도를 기준으로 삼는다. "
+                "재조정과 안정 재진입도 포함한다. 각 시점은 12축과 관측 가능한 구간 중 최대 절댓값이다. "
+                "기준 이후 표본이 없거나 해당 시간까지 도달하지 못한 값은 비워 둔다.",
+                "",
+                "물리 추적을 켜면 바퀴 고정과 상태의 일치 여부, 안정 중 바퀴 고정 여부, 다리 잠금 여부를 검사한다.",
+                "",
+                "| 조건 | 최장 관측 s | 5초 rad | 30초 rad | 60초 rad | 최대 rad | 제어권 불일치 / 검사 | 안정 표본 |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+            for row in rows:
+                values = " | ".join(
+                    fmt(row.get(f"stable_leg_drift_{key}"))
+                    for key in ("observed_s", "5s_rad", "30s_rad", "60s_rad", "peak_rad")
+                )
+                mismatches = row.get("ownership_mismatch_steps")
+                lines.append(
+                    f"| {row['case_id']} | {values} | {mismatches if mismatches is not None else '—'} / "
+                    f"{row.get('ownership_checked_steps', '—')} | {row.get('stable_checked_steps', '—')} |"
+                )
+        if any(row.get("full_to_adjust") for row in rows):
+            reentry = "안정 재진입" if stable else "재고정"
+            lines += [
+                "",
+                "### 안정 유지에서 재조정으로 돌아간 직후" if stable else "### 다리 고정 해제 직후",
                 "",
                 "첫 제어 주기 뒤의 최대 변화량과 각속도 크기다. 새 명령과 리셋을 건너뛰지 않는다. "
-                "재고정 전에 기록이 끝날 수 있다. 1초 이상 고정 시 앞뒤 0.5초 부하는 fullholding_intervals.csv에 있다.",
+                f"{reentry} 전에 기록이 끝날 수 있다. "
+                "1초 이상 유지 시 앞뒤 0.5초 부하는 fullholding_intervals.csv에 있다.",
                 "",
-                "| 조건 | 관측 / 해제 | 같은 정지 중 재고정 | 목표 변화 rad | 토크 변화 N·m | 각속도 rad/s |",
+                f"| 조건 | 관측 / {exit_name} | 같은 정지 중 {reentry} | "
+                "목표 변화 rad | 토크 변화 N·m | 각속도 rad/s |",
                 "|---|---:|---:|---:|---:|---:|",
             ]
             for row in rows:
@@ -717,6 +783,7 @@ def write_diagnostic_plots(output, reports, maximum=6):
         reverse=True,
     )[:maximum]
     selected = {report["case"]["id"] for report in ranked}
+    metadata = json.loads((output / "metadata.json").read_text())
     destination = output / "plots"
     destination.mkdir(exist_ok=True)
     for folder in sorted(output.glob("batch_*")):
@@ -728,7 +795,7 @@ def write_diagnostic_plots(output, reports, maximum=6):
             for index in indices:
                 report = batch[index]
                 valid = archive["valid"][:, index].astype(bool)
-                times = np.arange(valid.sum()) * float(json.loads((output / "metadata.json").read_text())["policy_dt"])
+                times = np.arange(valid.sum()) * float(metadata["policy_dt"])
                 if not len(times):
                     continue
                 n = len(times)
@@ -748,7 +815,8 @@ def write_diagnostic_plots(output, reports, maximum=6):
                 if "diagnostic_full_holding" in archive:
                     full = archive["diagnostic_full_holding"][:n, index].reshape(-1)
                     state = np.where((state == 2) & full, 4, state)
-                    labels = ("Move", "Decel", "Wheel Hold", "Recover", "Full Hold")
+                    phase = "Stable Hold" if metadata.get("stage2_revision") == 3 else "Full Hold"
+                    labels = ("Move", "Decel", "Wheel Hold", "Recover", phase)
                 axes[2].step(times, state, where="post", label="mode")
                 axes[2].set_yticks(range(len(labels)), labels)
                 for j, leg in enumerate(("FL", "FR", "HL", "HR")):

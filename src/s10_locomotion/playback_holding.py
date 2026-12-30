@@ -2,7 +2,7 @@
 
 import torch
 
-# Keep the controller's existing four mode indices. Full Holding is a display-only fifth color.
+# Keep the controller's four indices. The final holding phase uses a fifth display index.
 STATES = (
     ("Moving", (0.02, 0.85, 0.13)),
     ("Deceleration", (1.00, 0.90, 0.01)),
@@ -16,7 +16,19 @@ V23_STATES = (
     ("Recovery", (1.00, 0.02, 0.01)),
     ("Full Holding", (0.03, 0.44, 1.00)),
 )
+V3_STATES = (*V23_STATES[:4], ("Stable Holding", V23_STATES[4][1]))
 DEFAULT_RGB = (0.27, 0.46, 0.66)
+
+
+def display_states(cfg):
+    if getattr(cfg, "stage2_revision", None) == 3:
+        return V3_STATES
+    return V23_STATES if cfg.stage1_revision in (23, 24, 25, 26, 27, 28) else STATES
+
+
+def display_version(cfg):
+    stage2 = getattr(cfg, "stage2_revision", None)
+    return f"Stage2 V{stage2}" if stage2 in (1, 3) else f"V{cfg.stage1_revision}"
 
 
 def marker_cfg(states=STATES):
@@ -43,7 +55,7 @@ class HoldingDisplay:
         from isaaclab_newton.physics.newton_manager import NewtonManager
 
         self.term = term
-        self.states = V23_STATES if term._env.cfg.stage1_revision in (23, 24, 25, 26, 27, 28) else STATES
+        self.states = display_states(term._env.cfg)
         self.marker = VisualizationMarkers(marker_cfg(self.states))
         self.rgb = DEFAULT_RGB
         self.model = NewtonManager.get_model
@@ -57,7 +69,7 @@ class HoldingDisplay:
         position = self.term.robot.data.root_pos_w.torch.clone()
         position[:, 2] += 0.25
         indices = display_indices(self.term)
-        if self.states is V23_STATES:
+        if self.states is not STATES:
             full = indices == 4
             extra = position[full]
             extra[:, 2] += 0.105
@@ -78,9 +90,9 @@ class HoldingDisplay:
     def draw(self, imgui):
         code = int(display_indices(self.term)[0])
         name, rgb = self.states[code]
-        version = "Stage2 V1" if hasattr(self.term, "walk_target") else f"V{self.term._env.cfg.stage1_revision}"
+        version = display_version(self.term._env.cfg)
         imgui.text_colored(imgui.ImVec4(*rgb, 1.0), f"{version}  {name}")
-        if self.states is V23_STATES:
+        if self.states is not STATES:
             c, h = self.term.controller, self.term.full_hold
             seconds = c.mode_seconds[0]
             if code in (2, 4):
@@ -99,7 +111,10 @@ class HoldingDisplay:
                     failed = ["adjusting"]
                 elif not failed:
                     failed = ["capture" if h.capture_age[0] else "stance"]
-                imgui.text("Full wait  " + ", ".join(failed))
+                prefix = "Stable wait  " if self.states is V3_STATES else "Full wait  "
+                imgui.text(prefix + ", ".join(failed))
+            if self.states is V3_STATES and code in (2, 4):
+                imgui.text("Wheels: PD hold / Legs: actor")
         changed, value = imgui.color_edit3("Body + legs", list(self.rgb))
         if changed:
             self.rgb = tuple(value)

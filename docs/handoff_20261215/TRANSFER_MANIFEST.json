@@ -1,0 +1,1080 @@
+{
+  "date_kst": "2026-12-15",
+  "repository_root": "/home/noh/s10/s10_locomotion",
+  "git_head_at_handoff": "8fb6a92623ad8eae0cf575a4385b016f42e0e429",
+  "branch": "main",
+  "notes": [
+    "Documentation transfer only; no simulation or training in this handoff task.",
+    "Raw artifacts and checkpoints listed here are not included in the handoff zip.",
+    "Prior investigation manifest records an older source state; do not interpret it as current HEAD.",
+    "Full raw artifact list contains sizes; only checkpoints, key source files and packaged files have SHA-256 here."
+  ],
+  "source_files": [
+    {
+      "path": "AGENTS.md",
+      "bytes": 7159,
+      "sha256": "ab3a9080ee4fb32308ca4beca2bd7180d546b2c295069b6aab2939b2899938a6"
+    },
+    {
+      "path": "uv.lock",
+      "bytes": 231036,
+      "sha256": "96cacb1429d7c83253dcd9f291e103751f434465c5f46e4d26124854aba6afbd"
+    },
+    {
+      "path": "src/s10_locomotion/playback.py",
+      "bytes": 23975,
+      "sha256": "0099772d7c892a4931c66eac78825d6a5a028fea381483668b2357ad3a4bf25f"
+    },
+    {
+      "path": "src/s10_locomotion/playback_ui.py",
+      "bytes": 7124,
+      "sha256": "2f099063fc5297a51e22c86a295ade1187a718bbb5d0cb72d53ec56db53eed02"
+    },
+    {
+      "path": "src/s10_locomotion/physics_diagnostics.py",
+      "bytes": 6398,
+      "sha256": "d983109e872c1cf19e6d7182bbb5ef602bab5d62f9e0dde02cd4b20b8a5b086a"
+    },
+    {
+      "path": "src/s10_locomotion/evaluation.py",
+      "bytes": 41010,
+      "sha256": "64e805db5d4c43dd5df437bf35d780078fcca71c0f2678297604b752b62c5fe7"
+    },
+    {
+      "path": "src/s10_locomotion/task_curriculum.py",
+      "bytes": 39774,
+      "sha256": "a9b46df504f7e83c0d510c00698d7ae5f510f6f91014930bfeba3a01adcdc4f6"
+    },
+    {
+      "path": "src/s10_locomotion/velocity_learning.py",
+      "bytes": 17300,
+      "sha256": "f88c6615b57d6e3c9007147a6ae87b846cfb28e0f483cadd43ffe98e7b6864d0"
+    },
+    {
+      "path": "src/s10_locomotion/actuator/PDActuator.py",
+      "bytes": 8006,
+      "sha256": "00431ac773f31c37906b7bd2f639b9b046aced9339a0dc4e3bdba807a640f5a7"
+    },
+    {
+      "path": "src/s10_locomotion/tasks/locomotion/config/s10/stage1/env_cfg_v15.py",
+      "bytes": 4466,
+      "sha256": "7779cebaa1ea8c069343631b1b9c170bfe18e74431a5296eff99d0cb6202d7cb"
+    },
+    {
+      "path": "src/s10_locomotion/tasks/locomotion/config/s10/stage1/rewards_v15.py",
+      "bytes": 3390,
+      "sha256": "fcd8f9eb538f13bd07cc88d30388fbdd2dc2e38a72dc656766fd5c0383df0806"
+    },
+    {
+      "path": "src/s10_locomotion/tasks/locomotion/config/s10/stage1/gait_scheduler.py",
+      "bytes": 4055,
+      "sha256": "561f45094c79502e1e58436beb686df40fd60e82635fde11597aa0f456b44a50"
+    },
+    {
+      "path": "scripts/test_control_period.py",
+      "bytes": 2903,
+      "sha256": "b68f3cc6aaab1e8178bc48d8ddb7de63752271b0e81d3bfb5d64e8dbd540fe7e"
+    }
+  ],
+  "checkpoints": [
+    {
+      "path": "logs/rsl_rl/s10_stage1_drive_v15/2026-12-14_23-17-34/model_4999.pt",
+      "bytes": 8863957,
+      "sha256": "dcf0054c40a82e01f5ad1726aec67dc5d7c290a574916cd71aebd94f167bb551"
+    },
+    {
+      "path": "logs/rsl_rl/s10_stage1_walk_v15/2026-12-15_03-12-59/model_4999.pt",
+      "bytes": 9278421,
+      "sha256": "1c6e36b971835d4df74ebf6bef9fc80e3948a7238374926a221ddcc50d8d29bb"
+    },
+    {
+      "path": "logs/rsl_rl/s10_stage1_drive_v5/2026-12-07_00-48-54/model_4999.pt",
+      "bytes": 5937077,
+      "sha256": "31a17d911b06ebb4890a2bb2178ab12630748d5488bf6607dd9b79ad47d8c7df"
+    },
+    {
+      "path": "logs/rsl_rl/s10_stage1_walk_v5/2026-12-07_06-29-52/model_4999.pt",
+      "bytes": 5961653,
+      "sha256": "7a8097caf2f23208da106c10f971f0fbd041129462001dd33e6cbfe6ed32e00e"
+    }
+  ],
+  "local_artifacts_not_included": [
+    {
+      "path": "results/investigation_20261215/__pycache__/analyze.cpython-310.pyc",
+      "bytes": 2589
+    },
+    {
+      "path": "results/investigation_20261215/__pycache__/consolidate.cpython-310.pyc",
+      "bytes": 5917
+    },
+    {
+      "path": "results/investigation_20261215/__pycache__/diagnose.cpython-310.pyc",
+      "bytes": 15709
+    },
+    {
+      "path": "results/investigation_20261215/analyze.py",
+      "bytes": 2383
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/causal_summary.json",
+      "bytes": 1956
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/interventions.json",
+      "bytes": 1052
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/mapping.json",
+      "bytes": 3409
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/metadata.json",
+      "bytes": 5549
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/substeps.npz",
+      "bytes": 6032711
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault/trace.npz",
+      "bytes": 20677870
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault.log",
+      "bytes": 10208
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/interventions.json",
+      "bytes": 264
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/mapping.json",
+      "bytes": 3409
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/metadata.json",
+      "bytes": 5591
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/recovery_summary.json",
+      "bytes": 403
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/substeps.npz",
+      "bytes": 6067658
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release/trace.npz",
+      "bytes": 21058539
+    },
+    {
+      "path": "results/investigation_20261215/batch_fault_release.log",
+      "bytes": 10215
+    },
+    {
+      "path": "results/investigation_20261215/compact42/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact42/metadata.json",
+      "bytes": 1071
+    },
+    {
+      "path": "results/investigation_20261215/compact42/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact42/summary.json",
+      "bytes": 3285
+    },
+    {
+      "path": "results/investigation_20261215/compact42/trace.npz",
+      "bytes": 1035469
+    },
+    {
+      "path": "results/investigation_20261215/compact42.log",
+      "bytes": 10476
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate/metadata.json",
+      "bytes": 1168
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate/substeps.npz",
+      "bytes": 151847
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate/summary.json",
+      "bytes": 3244
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate/trace.npz",
+      "bytes": 767179
+    },
+    {
+      "path": "results/investigation_20261215/compact_capturelate.log",
+      "bytes": 10384
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025/metadata.json",
+      "bytes": 1136
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025/substeps.npz",
+      "bytes": 675736
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025/summary.json",
+      "bytes": 3294
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025/trace.npz",
+      "bytes": 762606
+    },
+    {
+      "path": "results/investigation_20261215/compact_dt0025.log",
+      "bytes": 10583
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a/interventions.json",
+      "bytes": 2
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a/metadata.json",
+      "bytes": 1262
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a/substeps.npz",
+      "bytes": 131064
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a/trace.npz",
+      "bytes": 552606
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_a.log",
+      "bytes": 10325
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b/interventions.json",
+      "bytes": 2
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b/metadata.json",
+      "bytes": 1262
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b/substeps.npz",
+      "bytes": 132047
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b/trace.npz",
+      "bytes": 552747
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_intervention_b.log",
+      "bytes": 10325
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43/interventions.json",
+      "bytes": 2
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43/metadata.json",
+      "bytes": 1254
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43/substeps.npz",
+      "bytes": 130794
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43/trace.npz",
+      "bytes": 553147
+    },
+    {
+      "path": "results/investigation_20261215/compact_fault_seed43.log",
+      "bytes": 10316
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention/metadata.json",
+      "bytes": 1227
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention/substeps.npz",
+      "bytes": 150559
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention/summary.json",
+      "bytes": 3294
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention/trace.npz",
+      "bytes": 766809
+    },
+    {
+      "path": "results/investigation_20261215/compact_kd_intervention.log",
+      "bytes": 10388
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps/metadata.json",
+      "bytes": 1136
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps/substeps.npz",
+      "bytes": 352096
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps/summary.json",
+      "bytes": 3292
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps/trace.npz",
+      "bytes": 764406
+    },
+    {
+      "path": "results/investigation_20261215/compact_substeps.log",
+      "bytes": 10380
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth/mapping.json",
+      "bytes": 1963
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth/metadata.json",
+      "bytes": 1216
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth/substeps.npz",
+      "bytes": 148897
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth/summary.json",
+      "bytes": 3285
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth/trace.npz",
+      "bytes": 766003
+    },
+    {
+      "path": "results/investigation_20261215/compact_truth.log",
+      "bytes": 10378
+    },
+    {
+      "path": "results/investigation_20261215/consolidate.py",
+      "bytes": 5035
+    },
+    {
+      "path": "results/investigation_20261215/diagnose.py",
+      "bytes": 16336
+    },
+    {
+      "path": "results/investigation_20261215/drive_gain/mapping.json",
+      "bytes": 2285
+    },
+    {
+      "path": "results/investigation_20261215/drive_gain/metadata.json",
+      "bytes": 2051
+    },
+    {
+      "path": "results/investigation_20261215/drive_gain/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/drive_gain/summary.json",
+      "bytes": 25692
+    },
+    {
+      "path": "results/investigation_20261215/drive_gain/trace.npz",
+      "bytes": 3668931
+    },
+    {
+      "path": "results/investigation_20261215/drive_gain.log",
+      "bytes": 9499
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed/mapping.json",
+      "bytes": 2750
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed/metadata.json",
+      "bytes": 3363
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed/summary.json",
+      "bytes": 58057
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed/trace.npz",
+      "bytes": 8654814
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed.log",
+      "bytes": 9501
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed_longplane/mapping.json",
+      "bytes": 2750
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed_longplane/metadata.json",
+      "bytes": 3460
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed_longplane/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed_longplane/summary.json",
+      "bytes": 57884
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed_longplane/trace.npz",
+      "bytes": 7074503
+    },
+    {
+      "path": "results/investigation_20261215/drive_speed_longplane.log",
+      "bytes": 9474
+    },
+    {
+      "path": "results/investigation_20261215/drive_v5_speed/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/drive_v5_speed/metadata.json",
+      "bytes": 2128
+    },
+    {
+      "path": "results/investigation_20261215/drive_v5_speed/reward_names.json",
+      "bytes": 473
+    },
+    {
+      "path": "results/investigation_20261215/drive_v5_speed/summary.json",
+      "bytes": 28558
+    },
+    {
+      "path": "results/investigation_20261215/drive_v5_speed/trace.npz",
+      "bytes": 3456065
+    },
+    {
+      "path": "results/investigation_20261215/drive_v5_speed.log",
+      "bytes": 8390
+    },
+    {
+      "path": "results/investigation_20261215/evidence.json",
+      "bytes": 26718
+    },
+    {
+      "path": "results/investigation_20261215/finalize.py",
+      "bytes": 2950
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant/metadata.json",
+      "bytes": 2198
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant.log",
+      "bytes": 9957
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/interventions.json",
+      "bytes": 2
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/mapping.json",
+      "bytes": 2192
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/mass_matrix.npz",
+      "bytes": 3643
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/metadata.json",
+      "bytes": 2200
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/substeps.npz",
+      "bytes": 194929
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b/trace.npz",
+      "bytes": 419504
+    },
+    {
+      "path": "results/investigation_20261215/fixed_target_plant_b.log",
+      "bytes": 9375
+    },
+    {
+      "path": "results/investigation_20261215/fl_intervention_recovery.png",
+      "bytes": 116219
+    },
+    {
+      "path": "results/investigation_20261215/fl_oscillation.png",
+      "bytes": 176513
+    },
+    {
+      "path": "results/investigation_20261215/manifest.json",
+      "bytes": 31283
+    },
+    {
+      "path": "results/investigation_20261215/motion42/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/motion42/metadata.json",
+      "bytes": 1984
+    },
+    {
+      "path": "results/investigation_20261215/motion42.log",
+      "bytes": 13965
+    },
+    {
+      "path": "results/investigation_20261215/motion42b/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/motion42b/metadata.json",
+      "bytes": 1985
+    },
+    {
+      "path": "results/investigation_20261215/motion42b.log",
+      "bytes": 13965
+    },
+    {
+      "path": "results/investigation_20261215/motion42c/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/motion42c/metadata.json",
+      "bytes": 1985
+    },
+    {
+      "path": "results/investigation_20261215/motion42c/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/motion42c/summary.json",
+      "bytes": 28630
+    },
+    {
+      "path": "results/investigation_20261215/motion42c/trace.npz",
+      "bytes": 7493731
+    },
+    {
+      "path": "results/investigation_20261215/motion42c.log",
+      "bytes": 9634
+    },
+    {
+      "path": "results/investigation_20261215/replay42/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/replay42/metadata.json",
+      "bytes": 2108
+    },
+    {
+      "path": "results/investigation_20261215/replay42/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/replay42/summary.json",
+      "bytes": 29025
+    },
+    {
+      "path": "results/investigation_20261215/replay42/trace.npz",
+      "bytes": 8384306
+    },
+    {
+      "path": "results/investigation_20261215/replay42.log",
+      "bytes": 10221
+    },
+    {
+      "path": "results/investigation_20261215/report.md",
+      "bytes": 19988
+    },
+    {
+      "path": "results/investigation_20261215/slope42/mapping.json",
+      "bytes": 3219
+    },
+    {
+      "path": "results/investigation_20261215/slope42/metadata.json",
+      "bytes": 4591
+    },
+    {
+      "path": "results/investigation_20261215/slope42/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/slope42/summary.json",
+      "bytes": 86422
+    },
+    {
+      "path": "results/investigation_20261215/slope42/trace.npz",
+      "bytes": 22860790
+    },
+    {
+      "path": "results/investigation_20261215/slope42.log",
+      "bytes": 9633
+    },
+    {
+      "path": "results/investigation_20261215/slope_comparison.png",
+      "bytes": 39378
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled/mapping.json",
+      "bytes": 3219
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled/metadata.json",
+      "bytes": 4778
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled/reward_names.json",
+      "bytes": 462
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled/summary.json",
+      "bytes": 86327
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled/trace.npz",
+      "bytes": 17453612
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled.log",
+      "bytes": 9573
+    },
+    {
+      "path": "results/investigation_20261215/slope_settled_analysis.log",
+      "bytes": 4439
+    },
+    {
+      "path": "results/investigation_20261215/speed_comparison.png",
+      "bytes": 88195
+    },
+    {
+      "path": "results/investigation_20261215/walk_shape/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/walk_shape/metadata.json",
+      "bytes": 2175
+    },
+    {
+      "path": "results/investigation_20261215/walk_shape/reward_names.json",
+      "bytes": 500
+    },
+    {
+      "path": "results/investigation_20261215/walk_shape/summary.json",
+      "bytes": 28410
+    },
+    {
+      "path": "results/investigation_20261215/walk_shape/trace.npz",
+      "bytes": 5900879
+    },
+    {
+      "path": "results/investigation_20261215/walk_shape.log",
+      "bytes": 10062
+    },
+    {
+      "path": "results/investigation_20261215/walk_speed/mapping.json",
+      "bytes": 2750
+    },
+    {
+      "path": "results/investigation_20261215/walk_speed/metadata.json",
+      "bytes": 3362
+    },
+    {
+      "path": "results/investigation_20261215/walk_speed/reward_names.json",
+      "bytes": 500
+    },
+    {
+      "path": "results/investigation_20261215/walk_speed/summary.json",
+      "bytes": 58935
+    },
+    {
+      "path": "results/investigation_20261215/walk_speed/trace.npz",
+      "bytes": 8784024
+    },
+    {
+      "path": "results/investigation_20261215/walk_speed.log",
+      "bytes": 9993
+    },
+    {
+      "path": "results/investigation_20261215/walk_v5_speed/mapping.json",
+      "bytes": 2330
+    },
+    {
+      "path": "results/investigation_20261215/walk_v5_speed/metadata.json",
+      "bytes": 2185
+    },
+    {
+      "path": "results/investigation_20261215/walk_v5_speed/reward_names.json",
+      "bytes": 511
+    },
+    {
+      "path": "results/investigation_20261215/walk_v5_speed/summary.json",
+      "bytes": 29083
+    },
+    {
+      "path": "results/investigation_20261215/walk_v5_speed/trace.npz",
+      "bytes": 3622458
+    },
+    {
+      "path": "results/investigation_20261215/walk_v5_speed.log",
+      "bytes": 8623
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/control.png",
+      "bytes": 498599
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/env.yaml",
+      "bytes": 69372
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/estimation.png",
+      "bytes": 252522
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/leg_torque.png",
+      "bytes": 483818
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/leg_tracking.png",
+      "bytes": 698597
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/metadata.json",
+      "bytes": 173
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/summary.json",
+      "bytes": 19542
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/torque.png",
+      "bytes": 202901
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/trace.csv",
+      "bytes": 27851780
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/tracking.png",
+      "bytes": 270340
+    },
+    {
+      "path": "results/play_control/2026-12-15_10-59-56_145605/wheel_positions.png",
+      "bytes": 519434
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/control.png",
+      "bytes": 625242
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/env.yaml",
+      "bytes": 71523
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/estimation.png",
+      "bytes": 308873
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/leg_torque.png",
+      "bytes": 696078
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/leg_tracking.png",
+      "bytes": 881813
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/metadata.json",
+      "bytes": 171
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/summary.json",
+      "bytes": 19740
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/torque.png",
+      "bytes": 292140
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/trace.csv",
+      "bytes": 6843569
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/tracking.png",
+      "bytes": 291486
+    },
+    {
+      "path": "results/play_control/2026-12-15_11-03-36_626009/wheel_positions.png",
+      "bytes": 650631
+    },
+    {
+      "path": "results/control_period_test_A/A/environment.json",
+      "bytes": 74529
+    },
+    {
+      "path": "results/control_period_test_A/A/metadata.json",
+      "bytes": 20592
+    },
+    {
+      "path": "results/control_period_test_A/A.log",
+      "bytes": 89141
+    },
+    {
+      "path": "results/control_period_test_A/matrix.json",
+      "bytes": 733
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/environment.json",
+      "bytes": 90171
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/metadata.json",
+      "bytes": 20227
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/quality_summary.json",
+      "bytes": 1599763
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/summary.json",
+      "bytes": 1599763
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/trace.npz",
+      "bytes": 38903536
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/wheel_physics.npz",
+      "bytes": 10722689
+    },
+    {
+      "path": "results/control_period_test_A_v2/A/wheel_physics_summary.json",
+      "bytes": 66652
+    },
+    {
+      "path": "results/control_period_test_A_v2/A.log",
+      "bytes": 9992
+    },
+    {
+      "path": "results/control_period_test_A_v2/matrix.json",
+      "bytes": 739
+    }
+  ],
+  "packaged_files": [
+    {
+      "path": "docs/handoff_20261215/AGENTS_ORIGINAL_SNAPSHOT.md",
+      "bytes": 7159,
+      "sha256": "ab3a9080ee4fb32308ca4beca2bd7180d546b2c295069b6aab2939b2899938a6"
+    },
+    {
+      "path": "docs/handoff_20261215/AGENTS_SUPPLEMENT.md",
+      "bytes": 5601,
+      "sha256": "ddc892856c5b8c55e6e0a64144d49df44158199e1a40b740aab72a417722afa2"
+    },
+    {
+      "path": "docs/handoff_20261215/HANDOFF.md",
+      "bytes": 30722,
+      "sha256": "f839b446fbd9afa230675cfe0158ebebafca130c98030553e003b96d6863a6d3"
+    },
+    {
+      "path": "docs/handoff_20261215/START_PROMPT.md",
+      "bytes": 3894,
+      "sha256": "eeb21dc06c3e190c377e0af8ec8ea98edcb5c353e199871016e2f64d4bcb5bd9"
+    },
+    {
+      "path": "docs/handoff_20261215/V16_REVIEW_REQUEST.md",
+      "bytes": 30331,
+      "sha256": "f82f8d5b8a9d14dbf35e0878ca67e31e435094d7766948bb411e8eb9b6da64e6"
+    },
+    {
+      "path": "docs/handoff_20261215/diagnostic_scripts/analyze.py",
+      "bytes": 2383,
+      "sha256": "88770bacc62d26e0ffc4e4ede5fcf564a84d1afec26f6da1c554f65527499b15"
+    },
+    {
+      "path": "docs/handoff_20261215/diagnostic_scripts/consolidate.py",
+      "bytes": 5035,
+      "sha256": "e4a462d11596d03a25f0d1a31a1da8d3c4018bb2938c4d4061a4946b92ebcd34"
+    },
+    {
+      "path": "docs/handoff_20261215/diagnostic_scripts/diagnose.py",
+      "bytes": 16336,
+      "sha256": "4dac65942bc1a3bd7b64439581a846165038bab96f2e7ec04e20b3a51a287ec8"
+    },
+    {
+      "path": "docs/handoff_20261215/diagnostic_scripts/finalize.py",
+      "bytes": 2950,
+      "sha256": "b72c4473d9db66aeeb2556426175754897a29e0e7f63fa29620bd70bbc8884c0"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/batch_fault_causal_summary.json",
+      "bytes": 1956,
+      "sha256": "e180e22ba832bec4c3d4a500db1a7b3225490fdacfcf01816bd14c02bfd04910"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/batch_fault_release_recovery_summary.json",
+      "bytes": 403,
+      "sha256": "4f885fd0bc677208aa36912b65491ab5143066af8f53f528b9ecdad05ed62973"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A/A/environment.json",
+      "bytes": 74529,
+      "sha256": "a9428b9d10aafb53450e7d98c55955ce104855bd5ee31fd5a7e08f2e72755924"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A/A/metadata.json",
+      "bytes": 20592,
+      "sha256": "776453060012ffa77a298e01f925dfe2e11c7b7ced8da7a868d02f9aa1109082"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A/matrix.json",
+      "bytes": 733,
+      "sha256": "31a557f91fc358d96b8efac98f30751a0bb344343323e427154ecd7f4afe0c3e"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A_v2/A/environment.json",
+      "bytes": 90171,
+      "sha256": "5eb88a6e93be3ecc0a106c63d09f0d9a9a1c3a421938ff93e1d8bcb0037ae2e9"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A_v2/A/metadata.json",
+      "bytes": 20227,
+      "sha256": "425abb3c967d4c1c12c6236e8e47516e6b86b49083ac9c20baf331cd5317328a"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A_v2/A/quality_summary.json",
+      "bytes": 1599763,
+      "sha256": "3f7177d43d7bcf3edcf390772e5ee5f381c9813a04cd74272ccdc9171344755d"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A_v2/A/summary.json",
+      "bytes": 1599763,
+      "sha256": "3f7177d43d7bcf3edcf390772e5ee5f381c9813a04cd74272ccdc9171344755d"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A_v2/A/wheel_physics_summary.json",
+      "bytes": 66652,
+      "sha256": "12442dbb733140cfd9b5720c47857536fb288855c3530d3b18875e3a2c2f54cf"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/control_period_test_A_v2/matrix.json",
+      "bytes": 739,
+      "sha256": "561cdde7c999daf8af7a18a08de9636369ede24891b697ae4646845ffe7ff095"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/evidence.json",
+      "bytes": 26718,
+      "sha256": "b1f324952d80035e4d11d81d6f606a549e14eecc45f37232098feb8badf1a694"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/fl_intervention_recovery.png",
+      "bytes": 116219,
+      "sha256": "0262d13e4501e091f20f59b7fca5616e5e9c55efd8b150761a3c5c1104476b6c"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/fl_oscillation.png",
+      "bytes": 176513,
+      "sha256": "15d363b5b8708d8d01e2c985f6ec452229ea2b86373542c63392fadd4cc9fcda"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/manifest.json",
+      "bytes": 31283,
+      "sha256": "1f5d029e45f22de21eeb1eb2481000d1af66cab2538441c2829357b9c5e7512b"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/report.md",
+      "bytes": 19988,
+      "sha256": "612ff74c0b0ccadbd1b6ce039615c0e29d387e39928da8eff2961362e5d8b88d"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/slope_comparison.png",
+      "bytes": 39378,
+      "sha256": "74e9edd2e1f12872833292cc31a0114366436011dfb4694bdcb0f5917e0b2dc8"
+    },
+    {
+      "path": "docs/handoff_20261215/evidence/speed_comparison.png",
+      "bytes": 88195,
+      "sha256": "9aaea37dfcceb0f4bb732a58bbbef6ba03ff0a56c37d148aa3d27fdba1d8d021"
+    }
+  ]
+}

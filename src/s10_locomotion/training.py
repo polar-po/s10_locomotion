@@ -460,6 +460,7 @@ def v19_training_args(argv):
             "Research-S10-Stage1V27-Walk",
             "Research-S10-Stage1V28-Walk",
             "Research-S10-Stage2V1-Unified",
+            "Research-S10-Stage2V3-Unified",
         )
         or "--help" in argv
     ):
@@ -467,9 +468,9 @@ def v19_training_args(argv):
     overrides = dict(item.split("=", 1) for item in extra if "=" in item)
     for key, value in overrides.items():
         if key.lstrip("+") in ("env.stage1_revision", "env.stage2_revision") and (
-            args.task == "Research-S10-Stage2V1-Unified" or key.lstrip("+") == "env.stage2_revision"
+            args.task.startswith("Research-S10-Stage2") or key.lstrip("+") == "env.stage2_revision"
         ):
-            raise ValueError("Select Stage2 with --task Research-S10-Stage2V1-Unified, without revision overrides.")
+            raise ValueError("Select Stage2 with the matching --task, without revision overrides.")
         if key.lstrip("+") == "env.stage1_revision" and (args.task == "Research-S10-Stage1V28-Walk" or value == "28"):
             raise ValueError("Select V28 with --task Research-S10-Stage1V28-Walk, without env.stage1_revision.")
     source = overrides.get("agent.initial_v19_checkpoint") not in (None, "", "null")
@@ -486,6 +487,7 @@ def v19_training_args(argv):
         "Research-S10-Stage1V27-Walk",
         "Research-S10-Stage1V28-Walk",
         "Research-S10-Stage2V1-Unified",
+        "Research-S10-Stage2V3-Unified",
     ):
         version = args.task.split("-")[2].removeprefix("Stage1")
         if source:

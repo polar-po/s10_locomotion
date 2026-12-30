@@ -54,6 +54,8 @@ WALK_V27 = "Research-S10-Stage1V27-Walk"
 WALK_V28 = "Research-S10-Stage1V28-Walk"
 WALK_TASKS = (WALK_TASK, WALK_V26, WALK_V27, WALK_V28)
 UNIFIED_TASK = "Research-S10-Stage2V1-Unified"
+UNIFIED_V3_TASK = "Research-S10-Stage2V3-Unified"
+UNIFIED_TASKS = {UNIFIED_TASK: 1, UNIFIED_V3_TASK: 3}
 SENSOR_TRIALS = {
     "obs_gyro": "base_ang_vel",
     "obs_gravity": "projected_gravity",
@@ -142,7 +144,10 @@ def holding_action_sampler(policy, term, device, seed, settings):
         lo, hi = settings["taper_start_s"], settings["taper_end_s"]
         fade = ((h.seconds - lo) / (hi - lo)).clamp(0, 1)
         scale = settings["start"] + fade * (settings["noise_floor"] - settings["start"])
-        scale = torch.where(term.controller.holding & ~h.active, scale, 0.0)
+        owned = term.controller.holding
+        if not getattr(h, "active_legs", False):
+            owned = owned & ~h.active
+        scale = torch.where(owned, scale, 0.0)
         noise = torch.randn(mean[:, :12].shape, dtype=mean.dtype, device=device, generator=generator)
         action = mean.clone()
         action[:, :12] += noise * distribution.std[:, :12] * scale[:, None]
@@ -244,7 +249,11 @@ def evaluation_components(*, unified=False):
             variant = getattr(env.cfg, "_v26_trial", None)
             if variant in studies.FULL_YAW_RMS:
                 self.full_hold.enable_yaw_trial(studies.FULL_YAW_RMS[variant])
-            self.shape = studies.CommandShape(self.requested, variant) if variant in studies.SHAPES else None
+            # V3 already runs accel_ramp. Every explicit alternative below bypasses that filter.
+            native = variant == "accel_ramp" and hasattr(self, "v3_command_filter")
+            self.shape = (
+                studies.CommandShape(self.requested, variant) if variant in studies.SHAPES and not native else None
+            )
 
         def reset(self, env_ids=None):
             ids = slice(None) if env_ids is None else env_ids
@@ -309,7 +318,7 @@ def configure_evaluation(cfg, cases, seed, *, wheel_mu=None):
     from s10_locomotion.baseline_runner import control_contract
 
     before = control_contract(cfg)
-    unified = getattr(cfg, "stage2_revision", None) == 1
+    unified = getattr(cfg, "stage2_revision", None) in UNIFIED_TASKS.values()
     if unified and len({(c.get("locomotion_mode", "drive"), tuple(c.get("switch_at_s", ()))) for c in cases}) != 1:
         raise ValueError("All cases in one batch must use the same Drive/Walk schedule.")
     Terrain, Command, Reset = evaluation_components(unified=unified)
@@ -651,7 +660,7 @@ def run_batch(args, cfg, agent, cases, output):
                     if isinstance(term.controller, studies.EntryWindow):
                         snapshot["trial_window_ticks"] = term.controller.good_ticks.clone()
                         snapshot["trial_stop_ticks"] = term.controller.stop_ticks.clone()
-                    if variant in studies.SHAPES:
+                    if variant in studies.SHAPES and "trial_stop" not in snapshot:
                         snapshot["trial_stop"] = term.stop.clone()
                     if legs is not None:
                         snapshot["leg_actor_weight"] = legs.actor_weight
@@ -756,9 +765,14 @@ def run_batch(args, cfg, agent, cases, output):
             raise RuntimeError(
                 f"Expected {expected} wheel and leg torque samples. Check actuator callbacks in {output}."
             )
-    reports = [analyze_case(arrays, i, case, dt, events[i], outcomes[i]) for i, case in enumerate(cases)]
+    stable = getattr(cfg, "stage2_revision", None) == 3
+    reports = [
+        analyze_case(arrays, i, case, dt, events[i], outcomes[i], active_legs=stable) for i, case in enumerate(cases)
+    ]
     for i, report in enumerate(reports):
         report["summary"].update(wheel_torque_metrics(waveform, i, cfg.sim.dt, dt))
+        if stable:
+            report["summary"].update(bench.stable_ownership_metrics(waveform, i))
         if cases[i].get("switch_at_s"):
             changes = mode_switches(arrays, i, cases[i], dt)
             report["mode_switches"] = changes
@@ -791,9 +805,9 @@ def prepare(args):
 
     cfg, agent = resolve_task_config(args.task, "rsl_rl_cfg_entry_point", play_mode=True, overrides=())
     if not issubclass(cfg.commands.base_velocity.class_type, SensorControlCommand) or (
-        cfg.commands.base_velocity.walking and args.task not in (*WALK_TASKS, UNIFIED_TASK)
+        cfg.commands.base_velocity.walking and args.task not in (*WALK_TASKS, *UNIFIED_TASKS)
     ):
-        raise ValueError("Select a sensor Drive task, V25–V28 Walk or Stage2 V1 Unified.")
+        raise ValueError("Select a sensor Drive task, V25–V28 Walk or Stage2 V1/V3 Unified.")
     cfg.validate()
     infos = validate_checkpoint_revision(args.checkpoint, cfg) if args.checkpoint is not None else None
     if any(t in ("action", "both") for t in getattr(args, "holding_trial", ())):
@@ -852,8 +866,8 @@ def main(argv=None):
         nargs="+",
         choices=("baseline", "smooth", "obs", "action", "both", *SENSOR_TRIALS, *RATE_TRIALS),
         default=[None],
-        help="V21–V28 matched trials. smooth enables V22 handover on V21. obs adds policy sensor noise. "
-        "action adds the original Wheel Holding leg exploration; both combines them.",
+        help="V21–V28 and Stage2 matched trials. smooth enables V22 handover on V21. obs adds policy sensor noise. "
+        "action enables leg exploration during actor-controlled Holding (including V3 Stable Holding).",
     )
     parser.add_argument("--checkpoint", type=Path)
     parser.add_argument("--output", type=Path)
@@ -873,7 +887,12 @@ def main(argv=None):
 
     parser.add_argument("--v26-trial", nargs="+", choices=studies.TRIALS, default=[None])
     parser.add_argument(
-        "--command-shape", nargs="+", choices=studies.SHAPES, dest="v26_trial", default=argparse.SUPPRESS
+        "--command-shape",
+        nargs="+",
+        choices=studies.SHAPES,
+        dest="v26_trial",
+        default=argparse.SUPPRESS,
+        help="Override the task's velocity profile. Stage2 V3 already uses accel_ramp.",
     )
     parser.add_argument("--leg-domain", choices=studies.DOMAINS, default="nominal")
     parser.add_argument("--compact", action="store_true", help="Store peak PD windows and event rows.")
@@ -927,13 +946,13 @@ def main(argv=None):
         args.physics_trace = True
     elif args.task is None:
         args.task = "Research-S10-Stage1V17-Drive"
-    unified = args.task == UNIFIED_TASK
+    unified = args.task in UNIFIED_TASKS
     if unified:
         args.mode = args.mode or "drive"
     elif args.mode or args.switch_at:
-        parser.error("--mode and --switch-at require Research-S10-Stage2V1-Unified.")
+        parser.error("--mode and --switch-at require a Stage2 V1/V3 Unified task.")
     if args.holding_trial != [None] and (
-        args.task not in (*HOLD_TASKS, *WALK_TASKS, UNIFIED_TASK)
+        args.task not in (*HOLD_TASKS, *WALK_TASKS, *UNIFIED_TASKS)
         or args.deceleration_noise != [None]
         or len(set(args.holding_trial)) != len(args.holding_trial)
         or ("smooth" in args.holding_trial and args.task != bench.TASK)
@@ -942,13 +961,13 @@ def main(argv=None):
     if any(t in RATE_TRIALS for t in args.holding_trial) and args.task not in (
         *HOLD_TASKS[3:],
         *WALK_TASKS,
-        UNIFIED_TASK,
+        *UNIFIED_TASKS,
     ):
         parser.error("Rate filter comparison requires V24–V28.")
     if any(t in SENSOR_TRIALS for t in args.holding_trial) and args.task not in (
         *HOLD_TASKS[1:],
         *WALK_TASKS,
-        UNIFIED_TASK,
+        *UNIFIED_TASKS,
     ):
         parser.error("Single-channel noise requires V22 or newer Drive, or V25–V28 Walk.")
     if len(set(args.wheel_friction)) != len(args.wheel_friction) or any(
@@ -962,13 +981,13 @@ def main(argv=None):
     ):
         parser.error("Use --v23-handover with the baseline V22 Drive policy.")
     if not 0 <= args.guard_noise <= 1 or (
-        args.guard_noise and not (args.v23_handover or args.task in (*HOLD_TASKS[2:], *WALK_TASKS, UNIFIED_TASK))
+        args.guard_noise and not (args.v23_handover or args.task in (*HOLD_TASKS[2:], *WALK_TASKS, *UNIFIED_TASKS))
     ):
         parser.error("Guard noise needs the V23–V28 controller and a factor in [0,1].")
     if args.v26_trial != [None]:
-        if args.task not in (HOLD_TASKS[-1], WALK_V26, WALK_V27, WALK_V28, UNIFIED_TASK) or args.holding_check:
-            parser.error("Fixed-policy trials require V26 Drive, V26–V28 Walk or Stage2 V1 Unified.")
-        if args.task in (WALK_V27, WALK_V28, UNIFIED_TASK) and any(v not in studies.SHAPES for v in args.v26_trial):
+        if args.task not in (HOLD_TASKS[-1], WALK_V26, WALK_V27, WALK_V28, *UNIFIED_TASKS) or args.holding_check:
+            parser.error("Fixed-policy trials require V26 Drive, V26–V28 Walk or Stage2 V1/V3 Unified.")
+        if args.task in (WALK_V27, WALK_V28, *UNIFIED_TASKS) and any(v not in studies.SHAPES for v in args.v26_trial):
             parser.error("V27–V28 Walk and Stage2 keep saved holding and PD settings. Choose a command shape only.")
         if args.task != WALK_V26 and any(v in studies.FULL_YAW_RMS for v in args.v26_trial):
             parser.error("The full yaw comparison is only available for V26 Walk.")
@@ -1030,6 +1049,10 @@ def main(argv=None):
         parser.error("A worker requires exactly one evaluation candidate.")
     has_full_hold = getattr(cfg, "stage1_revision", None) in (21, 22, 23, 24, 25, 26, 27, 28)
     if has_full_hold and args.leg_controller != ["actor"]:
+        if args.task == UNIFIED_V3_TASK:
+            parser.error(
+                "Stage2 V3 keeps actor control of the legs during Stable Holding. Select --leg-controller actor."
+            )
         parser.error("V21–V28 use the built-in leg PD handover. Select --leg-controller actor.")
     if issubclass(cfg.actions.wheel.class_type, HoldingWheelAction) and args.stop_controller != ["baseline"]:
         parser.error("This checkpoint already uses wheel Holding control. Evaluate it with --stop-controller baseline.")
@@ -1106,7 +1129,10 @@ def main(argv=None):
         "batch_count": len(chunks),
         "source_sha256": {
             path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in sorted(Path(__file__).parent.glob("stop_recovery_*.py"))
+            for path in [
+                *sorted(Path(__file__).parent.glob("stop_recovery_*.py")),
+                Path(__file__).with_name("command_shape.py"),
+            ]
         },
         "cases": cases,
     }
@@ -1185,7 +1211,7 @@ def main(argv=None):
             if args.v26_trial != [None] and comparison:
                 from s10_locomotion.stop_recovery_trial_metrics import study_summary
 
-                version = "Stage2 V1" if unified else f"V{cfg.stage1_revision}"
+                version = f"Stage2 V{cfg.stage2_revision}" if unified else f"V{cfg.stage1_revision}"
                 study_summary(args.output, comparison, len(cases), version=version)
 
 
@@ -1224,8 +1250,12 @@ def candidate_settings(wheel, legs, args, noise=None, trial=None, mu=None, varia
         actions = "mean action"
         if trial in ("action", "both"):
             actions = "nominal-group leg exploration only during Wheel Holding"
+            if getattr(args, "task", None) == UNIFIED_V3_TASK:
+                actions += " (includes Stable Holding)"
             candidate["holding_action_scales"] = args.hold_scales
         handover = "V22 slow-release override" if trial == "smooth" else "native release"
+        if getattr(args, "task", None) == UNIFIED_V3_TASK:
+            handover = "wheel PD with continuous leg actor control"
         if getattr(args, "v23_handover", False):
             handover = "V23 handover on V22 policy"
         candidate["conditions"] = f"nominal dynamics, battery midpoint, delay off, {sensors}, {actions}, {handover}"
@@ -1238,16 +1268,27 @@ def candidate_settings(wheel, legs, args, noise=None, trial=None, mu=None, varia
         candidate.update(settings(variant, args.leg_domain))
         candidate["candidate"] += f"__{variant}"
         sensors = "actor noise on" if trial == "obs" else "actor noise off"
-        version = "Stage2 V1" if args.task == UNIFIED_TASK else args.task.split("Stage1")[-1].split("-")[0]
+        version = (
+            f"Stage2 V{UNIFIED_TASKS[args.task]}"
+            if args.task in UNIFIED_TASKS
+            else args.task.split("Stage1")[-1].split("-")[0]
+        )
         candidate["conditions"] = (
             f"{version} {variant}, {sensors}, "
             f"mean actor, leg domain {args.leg_domain}, "
             f"PD {candidate['pd_hz']} Hz, integration {candidate['integration_hz']} Hz"
         )
-        if args.task in (WALK_V28, UNIFIED_TASK):
+        if args.task in (WALK_V28, *UNIFIED_TASKS):
             candidate["conditions"] += f", fixed leg Kd {candidate['nominal_leg_kd']}"
-    if getattr(args, "task", None) == UNIFIED_TASK:
+    if getattr(args, "task", None) in UNIFIED_TASKS:
         candidate["locomotion_mode"] = args.mode
+        if args.task == UNIFIED_V3_TASK:
+            candidate.update(
+                stage2_revision=3,
+                command_shape=variant or "accel_ramp",
+                final_holding_phase="Stable Holding",
+                stable_leg_control="actor",
+            )
     return candidate
 
 

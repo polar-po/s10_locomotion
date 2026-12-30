@@ -236,7 +236,9 @@ def configure_keyboard(env_cfg):
     if getattr(env_cfg, "stage1_revision", None) in (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28):
         env_cfg.validate_control_contract()
         keyboard_type = (
-            UnifiedKeyboardCommand if getattr(env_cfg, "stage2_revision", None) == 1 else SensorControlKeyboardCommand
+            UnifiedKeyboardCommand
+            if getattr(env_cfg, "stage2_revision", None) in (1, 3)
+            else SensorControlKeyboardCommand
         )
         env_cfg.commands.base_velocity = replace(command, class_type=keyboard_type)
         env_cfg.curriculum.terrain_levels = None
@@ -459,7 +461,10 @@ def main(argv=None):
                 from s10_locomotion.playback_holding import HoldingDisplay
 
                 display = HoldingDisplay(term)
-                if env_cfg.stage1_revision in (23, 24, 25, 26, 27, 28):
+                if getattr(env_cfg, "stage2_revision", None) == 3:
+                    print("상태 구  초록 이동 / 노랑 감속 / 파랑 하나 바퀴 고정 / 파랑 둘 안정 유지 / 빨강 회복")
+                    print("안정 유지 중에도 다리는 액터가 제어합니다. 바퀴만 PD로 고정합니다.")
+                elif env_cfg.stage1_revision in (23, 24, 25, 26, 27, 28):
                     print("상태 구  초록 주행 / 노랑 감속 / 파랑 하나 바퀴 고정 / 파랑 둘 전체 고정 / 빨강 회복")
                 else:
                     print("상태 구  초록 주행 / 노랑 감속 / 핑크 바퀴 고정 / 빨강 전체 고정 / 파랑 회복")
@@ -485,12 +490,16 @@ def main(argv=None):
             frame_robot(env.unwrapped)
             command_cfg = env_cfg.commands.base_velocity
             if isinstance(term, SensorControlCommand):
+                from s10_locomotion.playback_holding import display_version
+
                 print(CONTROLS.split("기본 속도:")[0])
                 unified = hasattr(term, "walk_target")
+                version = display_version(env_cfg)
                 if unified:
-                    print("Stage2 V1은 Drive로 시작합니다. M 키로 Drive와 Walk를 전환합니다.")
+                    print(f"{version}은 Drive로 시작합니다. M 키로 Drive와 Walk를 전환합니다.")
                     print("정지 중 바꾼 모드는 다음 이동 시 적용됩니다. 속도 설정은 모드별로 유지합니다.")
-                version = "Stage2 V1" if unified else f"V{env_cfg.stage1_revision}"
+                    if env_cfg.stage2_revision == 3:
+                        print("가속 명령은 약 0.4초 동안 높이고 감속과 정지 요청은 즉시 전달합니다.")
                 print(f"{version} 일반 키 범위: {sensor_keyboard_ranges(term)}")
                 if args.speed_ui:
                     print(f"Play UI 명령 범위 (vx, vy, yaw) {panel.bounds}")

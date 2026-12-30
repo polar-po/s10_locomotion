@@ -278,7 +278,7 @@ def _event_revision(scalars):
     return next((v for v in range(28, 19, -1) if f"V{v}/Events/recovery" in scalars), 19)
 
 
-def _v19_progress(scalars):
+def _v19_progress(scalars, *, stable=False):
     """Only counts from the current rollout, including events in episodes that have not ended."""
     revision = _event_revision(scalars)
     version = f"V{revision}"
@@ -352,11 +352,21 @@ def _v19_progress(scalars):
     if revision >= 21:
         rows += [
             "",
-            "### 바퀴와 다리 Holding 분리",
+            "### " + ("바퀴 잠금 후 자세 조정과 안정 유지" if stable else "바퀴와 다리 Holding 분리"),
             "",
-            "시간과 횟수는 해당 구간의 합계다. 다리까지 고정된 표본은 Critic과 GAE에만 포함한다.",
+            (
+                "시간과 횟수는 해당 구간의 합계다. 안정 중에도 다리 12축은 Actor와 Critic 학습에 포함한다."
+                if stable
+                else "시간과 횟수는 해당 구간의 합계다. 다리까지 고정된 표본은 Critic과 GAE에만 포함한다."
+            ),
             "",
-            "| iter | 조정 s | 고정 s | 진입 | 다리 해제 | 고정 후 Recovery | 고정 중 외란 | "
+            "| iter | "
+            + (
+                "조정 s | 안정 s | 진입 | 재조정 | 안정 후 Recovery | 안정 중 외란"
+                if stable
+                else "조정 s | 고정 s | 진입 | 다리 해제 | 고정 후 Recovery | 고정 중 외란"
+            )
+            + " | "
             "형상 대기 s | Actor / Critic 표본 |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
@@ -374,7 +384,7 @@ def _v19_progress(scalars):
             )
         rows += [
             "",
-            "### 다리 고정 대기 원인",
+            "### " + ("자세 안정 대기 원인" if stable else "다리 고정 대기 원인"),
             "",
             "최소 대기 시간이 지난 조정 표본 중 각 조건이 실패한 비율이다. 여러 조건이 함께 실패할 수 있다. "
             "형상 대기 시간은 움직임 조건이 모두 충족됐을 때만 센다.",
@@ -399,12 +409,19 @@ def _v19_progress(scalars):
     if revision >= 22:
         rows += [
             "",
-            "### 잡음 조건별 다리 고정 시간과 부하",
+            "### " + ("잡음 조건별 자세 안정 시간과 부하" if stable else "잡음 조건별 다리 고정 시간과 부하"),
             "",
-            "각 칸은 다리까지 고정된 시간 / 바퀴가 고정된 전체 시간(초)이다. 부하는 매 순간 다리 12축 중 "
+            (
+                "각 칸은 자세 안정 시간 / 바퀴가 고정된 전체 시간"
+                if stable
+                else "각 칸은 다리까지 고정된 시간 / 바퀴가 고정된 전체 시간"
+            )
+            + "(초)이다. 부하는 매 순간 다리 12축 중 "
             "절댓값이 가장 큰 토크의 시간 평균(N·m)이다. 이 표만으로 인과관계를 판정하지 않는다.",
             "",
-            "| iter | 기존 | 행동 축소 | 센서 축소 | 둘 다 축소 | 완만한 해제 / 다리 해제 | 조정 / 고정 부하 |",
+            "| iter | 기존 | 행동 축소 | 센서 축소 | 둘 다 축소 | "
+            + ("저속 이탈 / 재조정 | 조정 / 안정 부하" if stable else "완만한 해제 / 다리 해제 | 조정 / 고정 부하")
+            + " |",
             "|---|---:|---:|---:|---:|---:|---:|",
         ]
         for first, last in windows:
@@ -433,10 +450,12 @@ def _v19_progress(scalars):
             "",
             "주행 후 정지와 초기 자연 정지만 포함한다. 리셋도 종료로 처리하며 아직 진행 중이면 제외한다. "
             "진입은 정지별 최초 한 번, 시간은 진입한 정지에서 명령부터 잰 평균이다. "
-            "재고정은 바퀴를 유지한 경우만 센다.",
+            + ("재진입은 바퀴 잠금을 유지한 경우만 센다." if stable else "재고정은 바퀴를 유지한 경우만 센다."),
             "",
-            "| iter | 잡음 축소 | 정지 | 바퀴 / 전체 진입 | 바퀴 / 전체 대기 s | yaw 차단 누적 s | "
-            "다리 조정 대기 누적 s | 해제 / 재고정 |",
+            "| iter | 잡음 축소 | 정지 | "
+            + ("바퀴 / 안정 진입 | 바퀴 / 안정 대기" if stable else "바퀴 / 전체 진입 | 바퀴 / 전체 대기")
+            + " s | yaw 차단 누적 s | "
+            "다리 조정 대기 누적 s | " + ("재조정 / 재진입" if stable else "해제 / 재고정") + " |",
             "|---|---|---:|---:|---:|---:|---:|---:|",
         ]
         for first, last in windows:
@@ -462,9 +481,10 @@ def _v19_progress(scalars):
                 )
         rows += [
             "",
-            "### 고정 자세와 다리 토크",
+            "### " + ("안정 자세와 다리 토크" if stable else "고정 자세와 다리 토크"),
             "",
-            "고정 중 최대 축 토크의 진입 대비 증감과 최대 관절각 변화는 시간 평균이다. "
+            ("안정 중 최대 축 토크" if stable else "고정 중 최대 축 토크")
+            + "의 진입 대비 증감과 최대 관절각 변화는 시간 평균이다. "
             "반전은 모든 모드의 200 Hz 인접 표본에서 동일 축 양쪽 모두 20 Nm를 넘으며 부호가 바뀐 횟수다.",
             "",
             "| iter | 최대 축 토크 증감 Nm | 관절각 변화 rad | 큰 토크 반전 |",
@@ -505,13 +525,13 @@ def _v19_progress(scalars):
                 cells.append(f"{sum(v * n for v, n in pairs) / count:.4g}" if count else "미관측")
             rows.append("| " + " | ".join(cells) + " |")
     if revision >= 24:
-        rows.extend(_settling_progress(series, windows, version))
+        rows.extend(_settling_progress(series, windows, version, stable=stable))
     if revision >= 25:
-        rows.extend(_motion_progress(series, windows, version))
+        rows.extend(_motion_progress(series, windows, version, stable=stable))
     return rows
 
 
-def _settling_progress(series, windows, version="V24"):
+def _settling_progress(series, windows, version="V24", *, stable=False):
     """Use closed segments for timing and exposure-weighted sums for guard diagnostics."""
     stops, policy, turns = [], [], []
     blockers = []
@@ -590,9 +610,17 @@ def _settling_progress(series, windows, version="V24"):
         "",
         "5초 기준은 종료된 자연 정지 전체, 시간은 양쪽에 진입한 구간만 집계한다. "
         "차단율은 각 단계 표본 중 중복 가능한 조건 위반 비율이다. 바퀴는 감속 중 판정값, "
-        "다리는 최소 대기 후 윈도우 판정값이다. 부하는 동일한 연속 전체 고정의 첫 0.5초와 4.5~5초 최대 축 RMS다.",
+        "다리는 최소 대기 후 윈도우 판정값이다. 부하는 "
+        + ("연속으로 안정된 구간의" if stable else "동일한 연속 전체 고정의")
+        + " 첫 0.5초와 4.5~5초 최대 축 RMS다.",
         "",
-        "| iter | 5초 내 전체/정지 | 바퀴→전체 s | 감속/조정/전체 yaw RMS rad/s | 바퀴 yaw/xy/관절 % | "
+        "| iter | "
+        + (
+            "5초 내 안정/정지 | 바퀴→안정 s | 감속/조정/안정"
+            if stable
+            else "5초 내 전체/정지 | 바퀴→전체 s | 감속/조정/전체"
+        )
+        + " yaw RMS rad/s | 바퀴 yaw/xy/관절 % | "
         "다리 yaw/xy/관절/바퀴/부하/간격 % | 5초 유지 건수 | 초기/후기 Nm |",
         "|---|---:|---:|---:|---:|---:|---:|---:|",
         *stops,
@@ -837,8 +865,10 @@ def _summary(metadata, metrics, curve, scalars, coverage=None):
             else []
         ),
         *(
-            [f"- {'보행' if metadata.get('stage2_revision') else '이동'} 중 무릎 굽힘이 "
-             f"{metadata['knee_onset_deg']:g}° 미만이면 자세 비용이 증가한다."]
+            [
+                f"- {'보행' if metadata.get('stage2_revision') else '이동'} 중 무릎 굽힘이 "
+                f"{metadata['knee_onset_deg']:g}° 미만이면 자세 비용이 증가한다."
+            ]
             if metadata.get("knee_onset_deg") is not None
             else []
         ),
@@ -910,10 +940,11 @@ def _summary(metadata, metrics, curve, scalars, coverage=None):
     if metadata.get("stage2_revision"):
         from .stage2_report import progress
 
-        lines += progress(scalars)
+        stable = metadata["stage2_revision"] == 3
+        lines += progress(scalars, metadata["stage2_revision"])
         # Reuse the existing V28 event report without renaming TensorBoard tags.
         legacy = {key.replace("Stage2/", "V28/", 1): rows for key, rows in scalars.items()}
-        common = _v19_progress(legacy) + _stop_progress(legacy, metrics["final_iteration"])
+        common = _v19_progress(legacy, stable=stable) + _stop_progress(legacy, metrics["final_iteration"])
         lines += [line.replace("V28 ", "Stage2 ") for line in common]
     else:
         lines += _v19_progress(scalars)
@@ -1086,7 +1117,7 @@ def training_report_session(runner, num_learning_iterations):
             warnings.warn(f"학습 요약 저장 실패(원본 로그는 유지): {error}", RuntimeWarning, stacklevel=2)
 
 
-def _motion_progress(series, windows, version="V25"):
+def _motion_progress(series, windows, version="V25", *, stable=False):
     from .drive_diagnostics import JOINTS, MODES, TURN_GROUPS
 
     flips, turns, walks, axes = [], [], [], []
@@ -1309,7 +1340,9 @@ def _motion_progress(series, windows, version="V25"):
             "목표 유지 기준은 전달된 각 변화 1e-5 rad 이하다. "
             "연속은 바로 다음 틱의 반복이며 전환과 같은 다리 접촉 시작은 감지 후 20 ms 구간이다.",
             "",
-            "| iter | 이동 / 감속 / 바퀴 / 회복 / 전체 | 목표 유지 / 연속 / 전환 / 접촉 |",
+            "| iter | 이동 / 감속 / "
+            + ("바퀴 / 회복 / 안정 |" if stable else "바퀴 / 회복 / 전체 |")
+            + " 목표 유지 / 연속 / 전환 / 접촉 |",
             "|---|---|---|",
             *flips,
             "",
@@ -1334,7 +1367,9 @@ def _motion_progress(series, windows, version="V25"):
             "첫 목표 0은 리셋 후 첫 PD 목표 12축이 모두 0인 환경 수다. 재출발은 잠금에서 이동 명령으로 바뀐 "
             "첫 20 ms 안에 12축에서 발생한 최대 인접 토크 변화량의 사건별 평균이다.",
             "",
-            "| iter | 첫 목표 0 | 반전 직후 / 이후 건수 | 바퀴 잠금 출발 수 / Nm | 전체 잠금 출발 수 / Nm |",
+            "| iter | 첫 목표 0 | 반전 직후 / 이후 건수 | 바퀴 잠금 출발 수 / Nm | "
+            + ("안정 상태 출발 수" if stable else "전체 잠금 출발 수")
+            + " / Nm |",
             "|---|---:|---:|---:|---:|",
             *restarts,
         ]
@@ -1354,7 +1389,8 @@ def _motion_progress(series, windows, version="V25"):
         lines += [
             "",
             "구간별 적용 토크 변화가 가장 컸던 한 사례다. "
-            "지면 0~4는 위 표 순서, 모드 0~4는 이동·감속·바퀴·회복·전체 순서다.",
+            "지면 0~4는 위 표 순서, 모드 0~4는 이동·감속·"
+            + ("바퀴·회복·안정 순서다." if stable else "바퀴·회복·전체 순서다."),
             "",
             "| iter | 관절 | 전 / 후 Nm | P / D / 속도 rad/s / 목표각 증분 rad | "
             "지연 ms / Kp / Kd / 강도 | 지면 / 지지 / 포화 / 모드 |",

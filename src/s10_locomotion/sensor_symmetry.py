@@ -18,6 +18,7 @@ WHEEL_JOINTS = [f"{leg}_wheel_joint" for leg in LEGS]
 HISTORY = 5
 FRAME_SIZE = 63
 STAGE2_FRAME_SIZE = 71
+STAGE2_STABLE = 59  # Third holding one-hot channel in Stage2 V3 only.
 STAGE2_MODE = slice(68, 70)
 STAGE2_AMPLITUDE = 70
 
@@ -29,10 +30,10 @@ class SensorReflection:
         group = cfg.observations.policy
         walk = getattr(cfg, "stage1_revision", 0) in (25, 26, 27, 28) and cfg.commands.base_velocity.walking
         expected = POLICY_TERMS + (("gait_phase", "gait_frequency", "gait_duty") if walk else ())
-        self.stage2 = getattr(cfg, "stage2_revision", None) == 1
+        self.stage2 = getattr(cfg, "stage2_revision", None) in (1, 3)
         if self.stage2:
             if not walk or cfg.stage1_revision != 28:
-                raise ValueError("Stage2 V1 requires the V28 gait and holding observation layout.")
+                raise ValueError("Stage2 requires the V28 gait and holding observation layout.")
             expected += ("locomotion_mode", "gait_amplitude")
         terms = tuple(key for key, value in vars(group).items() if hasattr(value, "func"))
         if (
@@ -60,7 +61,7 @@ class SensorReflection:
         frame += [57, 58] + [59 + leg for leg in opposite]
         self.frame_size = FRAME_SIZE
         if getattr(cfg, "stage1_revision", None) in (21, 22, 23, 24, 25, 26, 27, 28):
-            # A scalar leg-ownership bit follows the two wheel mapping flags.
+            # The three holding channels (one-hot in Stage2 V3) are reflection invariant.
             frame = frame[:59] + [59] + [60 + leg for leg in opposite]
             self.frame_size += 1
         if walk:

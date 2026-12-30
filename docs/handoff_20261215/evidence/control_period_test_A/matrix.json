@@ -1,0 +1,30 @@
+[
+  {
+    "variant": "A",
+    "dt": 0.005,
+    "damping": 0.8,
+    "command": [
+      "/home/noh/s10/s10_locomotion/.venv/bin/python3",
+      "/home/noh/s10/s10_locomotion/scripts/evaluate.py",
+      "--task",
+      "Research-S10-Stage1V15-Drive",
+      "--checkpoint",
+      "/home/noh/s10/s10_locomotion/logs/rsl_rl/s10_stage1_drive_v15/2026-12-14_23-17-34/model_4999.pt",
+      "--output",
+      "/home/noh/s10/s10_locomotion/results/control_period_test_A/A",
+      "--seed",
+      "42",
+      "--repeats",
+      "2",
+      "--physics-dt",
+      "0.005",
+      "--wheel-damping",
+      "0.8",
+      "--control-sweep",
+      "--transition-benchmark",
+      "--physics-trace"
+    ],
+    "status": "failed",
+    "returncode": 1
+  }
+]
